@@ -13,7 +13,6 @@ import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -264,9 +263,9 @@ public final class GateDetector {
         BlockPos master = result.master();
         GateBlockEntity gate = getOrCreateGateBlockEntity(level, master);
         if (gate != null) {
-            gate.markFormed(result.center(), result.facing(), level.getGameTime());
-            BlockState masterState = level.getBlockState(master);
-            level.sendBlockUpdated(master, masterState, masterState, Block.UPDATE_CLIENTS);
+            // Wave 4c: formation registers the deterministic address in ConnectionManager,
+            // moves INVALID -> IDLE, and syncs the master BE to clients on change.
+            gate.onFormed(level, result.center(), result.facing());
         }
     }
 
@@ -305,7 +304,10 @@ public final class GateDetector {
                 }
                 BlockEntity be = level.getBlockEntity(master);
                 if (be instanceof GateBlockEntity gate) {
-                    gate.markUnformed();
+                    // Wave 4c: invalidation unregisters the gate, closes any active
+                    // connection on the peer BE, and resets this BE to INVALID.
+                    // Dormant/unformed candidate BEs no-op inside onInvalidated.
+                    gate.onInvalidated(level);
                 }
             }
         }
