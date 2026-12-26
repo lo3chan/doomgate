@@ -15,6 +15,8 @@ Outputs (src/main/resources/assets/doomgate/textures/block/):
   chevron_block.png    Rune Locksocket: gunmetal plate + emerald rune eye
   iris_block.png       iron shutter slats (vertical bars, stretch feature)
   event_horizon.png    green-dominant arcane swirl (render-only, Wave 6+)
+  dhd_block.png        Doom Dialer pedestal: gunmetal base, teal arcane
+                       circuit cross, emerald rune studs
 """
 
 from __future__ import annotations
@@ -45,6 +47,7 @@ SEED_GATE = 0x0D007A7E
 SEED_CHEVRON = 0x0D00C4E0
 SEED_IRIS = 0x0D001215
 SEED_HORIZON = 0x0D00B0B1
+SEED_DHD = 0x0D00D4D0
 
 
 def hash_unit(x: int, y: int, seed: int, salt: int = 0) -> float:
@@ -238,6 +241,48 @@ def build_event_horizon():
     return pixels
 
 
+def build_dhd_block():
+    """Doom Dialer pedestal: gunmetal base, trim frame, teal circuit cross, emerald studs."""
+    seed = SEED_DHD
+    pixels = blank(GUNMETAL)
+    stud_pixels = 0
+
+    for y in range(SIZE):
+        for x in range(SIZE):
+            if x in (0, SIZE - 1) or y in (0, SIZE - 1):
+                c = TRIM
+            elif x in (2, SIZE - 3) or y in (2, SIZE - 3):
+                c = TRIM  # recessed pedestal frame seam
+            elif (x in (7, 8) and 5 <= y <= 10) or (y in (7, 8) and 5 <= x <= 10):
+                c = ARCANE_TEAL  # arcane circuit cross
+            else:
+                c = GUNMETAL
+            pixels[y][x] = jitter(c, x, y, seed, 0.03 if c == ARCANE_TEAL else 0.05)
+
+    # Four 2x2 emerald rune studs at the cardinal ends of the circuit cross.
+    studs = ((7, 3), (7, 11), (3, 7), (11, 7))
+    for index, (sx, sy) in enumerate(studs):
+        for dy in (0, 1):
+            for dx in (0, 1):
+                pixels[sy + dy][sx + dx] = jitter(
+                    EMERALD, sx + dx, sy + dy, seed, 0.03, 61 + index
+                )
+                stud_pixels += 1
+
+    # Central 2x2 dial core in the same emerald glow.
+    for y in (7, 8):
+        for x in (7, 8):
+            pixels[y][x] = jitter(EMERALD, x, y, seed, 0.03, 71)
+            stud_pixels += 1
+
+    # Four iron corner bolts with a worn top-left specular pixel.
+    for bx, by in ((3, 3), (SIZE - 4, 3), (3, SIZE - 4), (SIZE - 4, SIZE - 4)):
+        pixels[by][bx] = jitter(IRON, bx, by, seed, 0.03, 81)
+        pixels[by][bx - 1 if bx > 7 else bx + 1] = jitter(TRIM, bx, by, seed, 0.03, 82)
+
+    return pixels, stud_pixels
+
+
 def verify_png(path: Path) -> None:
     data = path.read_bytes()
     assert data[:8] == b"\x89PNG\r\n\x1a\n", f"{path}: bad signature"
@@ -255,21 +300,25 @@ def main() -> None:
     chevron, hot_core_pixels = build_chevron_block()
     iris = build_iris_block()
     horizon = build_event_horizon()
+    dhd, dhd_stud_pixels = build_dhd_block()
 
     write_png(OUT_DIR / "gate_block.png", gate)
     write_png(OUT_DIR / "chevron_block.png", chevron)
     write_png(OUT_DIR / "iris_block.png", iris)
     write_png(OUT_DIR / "event_horizon.png", horizon)
+    write_png(OUT_DIR / "dhd_block.png", dhd)
 
-    for name in ("gate_block", "chevron_block", "iris_block", "event_horizon"):
+    for name in ("gate_block", "chevron_block", "iris_block", "event_horizon", "dhd_block"):
         verify_png(OUT_DIR / f"{name}.png")
 
     horizon_green = sum(1 for row in horizon for r, g, b in row if g > b > r)
     assert horizon_green == SIZE * SIZE, f"horizon green-dominant pixels: {horizon_green}/256"
     assert hot_core_pixels == 4, f"hot core pixels: {hot_core_pixels}"
-    print(f"Wrote 4 textures to {OUT_DIR} (16x16 RGBA8)")
+    assert dhd_stud_pixels == 20, f"dhd emerald stud pixels: {dhd_stud_pixels}"
+    print(f"Wrote 5 textures to {OUT_DIR} (16x16 RGBA8)")
     print(f"event_horizon green-dominant (G>B>R) pixels: {horizon_green}/256")
     print(f"chevron_block hot-core #9BFFC4 pixels: {hot_core_pixels}")
+    print(f"dhd_block emerald #2FD47A stud pixels: {dhd_stud_pixels}")
 
 
 if __name__ == "__main__":

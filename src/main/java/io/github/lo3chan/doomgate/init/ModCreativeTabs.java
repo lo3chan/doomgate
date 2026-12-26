@@ -34,6 +34,7 @@ public final class ModCreativeTabs {
                     .displayItems((parameters, output) -> {
                         output.accept(ModBlocks.GATE_BLOCK_ITEM);
                         output.accept(ModBlocks.CHEVRON_BLOCK_ITEM);
+                        output.accept(ModDialer.DHD_BLOCK_ITEM);
                     })
                     .build();
             helper.register(ModBlocks.id("doomgate"), DOOMGATE_TAB);
