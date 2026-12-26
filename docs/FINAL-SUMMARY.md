@@ -470,7 +470,7 @@ d. **Maintenance-window telemetry steps (`OPS-RUNBOOK.md` §3a, steps 0–9,
    **Optional 900 s Spark profile** during a heavy/stalling exploration window
    (`rcon-cli "spark profiler --timeout 900"`; OPS-RUNBOOK §3a step 2;
    telemetry §10 item 4 — the last profile window was lag-free) to capture
-   `Can't keep up` stall attribution. **Helper-as-root guard:** future helper
+   `Can't keep up` stall attribution. Known quirk (OPS-RUNBOOK.md:424-428): RCON `spark` CLI returns empty stdout, so drive/verify via log markers instead. **Helper-as-root guard:** future helper
    writes to `/data` must run as uid 1000 or `find /data -user root -exec chown
    1000:1000 {} +` afterwards (250,012 root-owned files incident; verify
    `find /data -maxdepth 2 -user root`).
