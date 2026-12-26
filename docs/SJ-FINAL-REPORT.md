@@ -34,8 +34,9 @@ push/release decision — `SJ-PUSH-PLAN` records `origin/main` still at `76a08b7
 
 ## 2. Phase 1 — display-name reskin (landed, `6762aa9`)
 
-- Scope (commit stat): only `en_us.json` reskinned (370 diff lines within a 1,228-key file)
-  plus `README.md`/`gradle.properties`; modid stayed `sgjourney`, mechanics/code/assets upstream.
+- Scope (commit stat): `en_us.json` reskinned (370 diff lines within a 1,228-key file)
+  plus `README.md`/`gradle.properties` and a `gradlew` mode change (`100644→100755`);
+  modid stayed `sgjourney`, mechanics/code/assets upstream.
 - Effect preserved through P2a: `SJ-RENAME-REVIEW` §6 confirms en_us keys flipped to
   `*.doomgate.*` with the Phase-1 reskinned values kept (e.g.
   `"block.doomgate.universe_stargate": "Universe Doomgate"`); non-English locales keep
@@ -58,7 +59,7 @@ ids/`publish.config.json` removed pending new platform ids. Coords:
 `mod_id=doomgate`, `mod_group_id=io.github.lo3chan.doomgate`, `mod_name=Doomgate`.
 
 Accepted residuals (cosmetic/internal, review §2): all 549 `.sgjourney.` hits are
-`common.sgjourney` package/import lines (inner subpackage ~90 paths); identifiers
+`common.sgjourney` package/import lines (`common/sgjourney/**` subpackage, 90 paths); identifiers
 `StargateJourney` class, `sgjourneyLocation()`, `SGJourney*` classes; internal tag
 `doomgate:is_sgjourney`; one log-only `"SGJourneyTransporter…"` string; 5 external
 `net.povstalec.stellarview.*` imports, 18 `@author Povstalec` comments, 1 docs URL.
@@ -86,16 +87,21 @@ the committed P2b tree + final-verify evidence (commit: `PENDING-03`):
 | 4 | Ores/materials/tech removed | 9 ores + 4 raw/pure blocks, spire worldgen bootstrap **and** 4 static JSONs, naquadah/trinium items/blocks/fluids/cables/generators/liquidizers/ZPM deleted | PENDING-07 |
 | 5 | FE flip | `server.disable_energy_requirements` default `false→true` (power-free option a) **or** tested FE substitute (option b); fresh config shows `true`; gates dialable past kawoosh | PENDING-08 |
 | 6 | DHD slots | Classic DHD hardcoded naquadah core/fuel-rod slots (`ClassicDHDBlock.java:235`, `ClassicDHDEntity.java:83`, `DHDCrystalMenu` fuel-rod routing) removed/substituted; empty slots OK only under power-free | PENDING-09 |
-| 7 | Recipe substitutions | 455 deleted-output recipes (`SJ-BALANCE` §4); **58** kept-output recipes needing substitution (review-corrected: 45 − 2 liquidizing + 15 fluid-only crystallizing), incl. water (basic) / lava (advanced) crystallizing, brass/PRQ/zanite/ambrosium/diamond map, iris remaps | PENDING-10 |
+| 7 | Recipe substitutions | 455 deleted-output recipes (`SJ-BALANCE` §4); **58** kept-output recipes needing substitution (review-corrected: 45 − 2 liquidizing + 15 fluid-only crystallizing), incl. water (basic) / lava (advanced) crystallizing, brass/PRQ/zanite/ambrosium/diamond map, iris remaps; `CrystallizingRecipe.java` default-fluid flip (`WATER`/`LAVA`) (`SJ-FINAL-VERIFY-REVIEW` §4.6) | PENDING-10; default-fluid flip PENDING-25 |
 | 8 | Cartouche tables | `cartouche_{overworld,buried_gate}` rewritten off deleted `sgjourney:abydos` to vanilla dims (`minecraft:the_nether`/`the_end`/overworld) — prune-alone leaves empty tables (`SJ-STRIP-REVIEW` §2) | PENDING-11 |
 | 9 | `#c` umbrella tags | 5 files (`buckets, ingots, nuggets, purified_ores, raw_materials`) pruned of 9 plain refs to deleted naquadah tags — still present at recheck snapshot | PENDING-12 |
-| 10 | Goauld NBT outcome | Structure NBT scrub complete incl. binary palettes (`sgjourney:` → `doomgate:`); 5 `goauld_temple` NBTs still carried `sgjourney:liquid_naquadah`/`naquadah_power_cell` at recheck | PENDING-13 |
+| 10 | Goauld NBT outcome | Structure NBT scrub complete incl. binary palettes (`sgjourney:` → `doomgate:`) | PENDING-13 — snapshot only (recheck 21:41Z): 5 `goauld_temple` NBTs still carried `sgjourney:liquid_naquadah`/`naquadah_power_cell` |
 | 11 | Compile/build | `ProtectedBlock.java:10` unused import of deleted `AbstractZPMHolderEntity` fixed (only unresolved import at recheck); `./gradlew build` green | PENDING-14 |
+| 12 | Step-7 data cleanup | Loot tables (snapshot 185 D/2 M; balance/map ~182 removed-family), advancements (snapshot 32 D/5 M vs map's 38; deleted/kept set reconciled), Patchouli data (snapshot 10 D), 9 non-naq removed mob/armor recipes, non-`#c` tags (16 doomgate item tags rewritten to optional refs; dead `incorrect_for_*`/`trinium_arrow_can_break` tags; no dangling refs) | PENDING-21 |
+| 13 | Datagen/`runData` bootstrap | Spire bootstrap removed from `FeatureInit`/`PlacedFeatureInit` + 4 static spire JSONs deleted; `./gradlew runData` regenerates zero naquadah configured/placed features (`SJ-FINAL-VERIFY-REVIEW` §4.4) | PENDING-22 |
+| 14 | Client/asset smoke | Missing models/textures on substituted items; EMI/JEI GUI functional (`SJ-FINAL-VERIFY-REVIEW` §4.8) | PENDING-23 |
+| 15 | Commands smoke | `/doomgate stargateNetwork` (`address`/`extragalacticAddress`/`debugInfo`), corrected `gene <target> add <type>` syntax (`SJ-FINAL-VERIFY-REVIEW` §1) | PENDING-24 |
+| 16 | Crystallizing default fluid | `CrystallizingRecipe.java` default-fluid flip `WATER` (basic)/`LAVA` (advanced) verified (`SJ-FINAL-VERIFY-REVIEW` §4.6) | PENDING-25 |
 
 Also confirm at P2b commit (mid-flight flags, not results): `ad_astra` glacio stub deletions
 (deliberate extra-scope, auto-region fallback), `GOAULD_TEMPLE`/`JAFFA_HOUSE` mob-free shells
 retained vs map's delete, `.port2b_tmp/` scratch excluded, lang/asset orphans
-(0 lang files touched; ~938 naq-named asset files at snapshot) disposition **PENDING-20**.
+(0 lang files touched; 938 naq/trinium-named asset files at snapshot) disposition **PENDING-20**.
 
 ## 5. Phase 2c — EMI plugin + license hardening (landed, with P2b sequencing)
 
@@ -112,9 +118,10 @@ but the **final shipped category set + build with EMI present/absent is PENDING-
 (expected: crystallizing + advanced only).
 
 License (PASS in `SJ-LICENSE-REVIEW` / `SJ-LICENSE-REVIEW2`): `5429aa1` shipped canonical
-CC BY-NC-SA 4.0 legal code (438 lines / 20,850 bytes, byte-identical to
-`legalcode.txt` modulo erratum) + README; `78718fb` hardened it — pure canonical
-`LICENSE.txt` (erratum moved out), 23-line `NOTICE` (© Povstalec, upstream source,
+CC BY-NC-SA 4.0 legal code (438 lines / 20,850 bytes) plus a 3-line erratum + blank
+separator — `LICENSE.txt` at that commit was 442 lines / 21,186 bytes — + README;
+`78718fb` hardened it — pure canonical `LICENSE.txt` at 438 lines / 20,850 bytes
+(byte-identical to `legalcode.txt`, erratum moved to `NOTICE`), 23-line `NOTICE` (© Povstalec, upstream source,
 defective-deed erratum: upstream deed omits NonCommercial, legal code governs), README
 `SPDX-License-Identifier: CC-BY-NC-SA-4.0`. Open flag: NOTICE "changes made" listed the
 strip before any P2b commit existed (`SJ-LICENSE-REVIEW2` §3) — becomes accurate only when
@@ -126,8 +133,8 @@ from CC rights (`SJ-FORK-REVIEW` §2).
 
 | Phase | Build | Boot | Tests / other evidence | Source |
 |---|---|---|---|---|
-| P1 reskin `6762aa9` | PENDING-02 | PENDING-02 | en_us-only diff (see §2) | commit stat; `SJ-RENAME-REVIEW` §6 |
-| P2a rename `76a08b7` | — (review greps) | `[doomgate]` boot log + `Enabled Gametest Namespaces: [doomgate]` | PASS: 0 `sgjourney:` / 0 `.sgjourney.` in resources, inner dirs/counts match | `SJ-RENAME-REVIEW`; `SJ-GAMETESTS` §1.2 |
+| P1 reskin `6762aa9` | PENDING-02 | PENDING-02 | reskin diff: en_us values + `README.md`/`gradle.properties`/`gradlew` mode (`100644→100755`); see §2 | commit stat `6762aa9`; `SJ-RENAME-REVIEW` §6 |
+| P2a rename `76a08b7` | — (review greps) | `run/logs/2026-12-26-1.log.gz`: `Done (9.973s)!` (L69) + `Enabled Gametest Namespaces: [doomgate]` (L71) | PASS: 0 `sgjourney:` / 0 `.sgjourney.` in resources, inner dirs/counts match | doomgate-sj P2a boot log (`run/logs/2026-12-26-1.log.gz`); `SJ-RENAME-REVIEW` |
 | P2b strip | PENDING-14 | PENDING-17 | Static scans only at snapshot (0 dangling init fields; 1 compile break); no build run in parallel tree | `SJ-P2B-MIDFLIGHT/RECHECK` |
 | P2c EMI `ec70417` | built jar `doomgate-1.21.1-0.6.57-doomgate1.jar` (5 `compat/emi` classes, 0 `dev/emi`) | n/a (client EMI, compileOnly) | API/semantics javap-verified vs pack jar; worktree liquidiz cleanup 0 hits | `SJ-EMI-REVIEW`; `SJ-EMI-CLEANUP-REVIEW` |
 | License `5429aa1`/`78718fb` | n/a | n/a | Byte-identical canonical legal code; erratum + SPDX checked | `SJ-LICENSE-REVIEW(2)` |
@@ -139,10 +146,10 @@ Manual in-game smoke result (gate build/dial/travel/iris/transporter/break — �
 ## 7. User manual steps
 
 **Install — pick ONE gate mod.** Replace the `sgjourney` jar with the Doomgate jar
-(`mods/`); do not install both. Technically the modids differ (`doomgate:*` vs
-`sgjourney:*`, so NeoForge will not flag a duplicate modid), but the fork is the same
-content under a new namespace — running both duplicates every gate/item and invites
-confusion. Existing SJ worlds/configs do not carry over (saved-data filenames are
+(`mods/`); do not install both. The modids differ (`doomgate:*` vs `sgjourney:*`, so
+NeoForge will not flag a duplicate modid) and the two can technically coexist, but the
+fork is a different design — after P2b it lacks SJ dimensions/mobs/weapons/ores, so both
+installed is content-divergent; pick one per world. Existing SJ worlds/configs do not carry over (saved-data filenames are
 MODID-derived; configs are now `doomgate-common.toml`/`doomgate-client.toml`), so start
 a fresh world or expect orphaned SJ data. EMI users: crystallizing recipes appear under
 the Doomgate EMI categories (server-safe when EMI absent).
@@ -151,8 +158,8 @@ the Doomgate EMI categories (server-safe when EMI absent).
 9 `classic_stargate_chevron_block` + 1 `classic_stargate_base_block` in this pattern
 (`R`=ring, `C`=chevron, `B`=base, `.`=air), base at bottom-centre facing you; empty
 aperture/corners or assembly refuses with "Incorrect setup". Right-click the base
-(empty hand) to assemble, place `classic_dhd` in front on the same level (≤16 blocks),
-right-click its top to open the dialer.
+(empty hand) to assemble, place `classic_dhd` in front on the same level, facing the gate
+(≤16 blocks), right-click its top to open the dialer.
 
 ```text
 y=6:  .  C  R  C  R  C  .
