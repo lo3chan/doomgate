@@ -39,9 +39,11 @@ import org.jetbrains.annotations.Nullable;
  * Client ghost-preview overlay for ring assembly (SPEC §5.4, no helper item).
  *
  * <p>While the player holds a {@code gate_block} or {@code chevron_block} and targets a block,
- * {@link GhostPreviewScoring} infers the best partial-ring interpretation on {@code ClientLevel}
- * (mirroring {@link GateDetector}'s 60-offset candidate generation and 98-check scoring, client-side
- * only). Translucent wire boxes then mark only problem cells; correctly placed cells are skipped:
+ * {@link GhostPreviewScoring} infers the strictly unique best partial-ring interpretation on
+ * {@code ClientLevel} (mirroring {@link GateDetector}'s 60-offset candidate generation and 98-check
+ * scoring, client-side only). When two distinct centre/facing interpretations tie at the top, no
+ * candidate is returned and the overlay stays silent rather than guessing an arbitrary centre.
+ * Translucent wire boxes then mark only problem cells; correctly placed cells are skipped:
  * <ul>
  *   <li>missing {@code gate_block} cell → green {@code (0.20, 1.00, 0.40)};</li>
  *   <li>missing {@code chevron_block} locksocket → brighter emerald {@code (0.18, 0.83, 0.48)} at
@@ -51,6 +53,16 @@ import org.jetbrains.annotations.Nullable;
  * </ul>
  * Aperture obstructions and missing solid plinth support are counted during scoring to match the
  * server detector, but are not outlined (SPEC §5.4 asks only for missing/misplaced ring cells).
+ * Cells whose chunk is not loaded on the client ({@link net.minecraft.world.level.Level#isLoaded})
+ * are reported as {@link GhostPreviewScoring#UNKNOWN}: excluded from match/mismatch counts and
+ * never outlined, so they cannot masquerade as open air. The server detector loads/generates chunks
+ * on demand, so this guard is a client-side advisory parity measure.
+ *
+ * <p><b>Known limitation (upstream placement convention):</b> {@code GateBlock} and
+ * {@code ChevronBlock} have no {@code getStateForPlacement}, so survival placement always uses
+ * {@code FACING=NORTH}. Trying the player's facing as a second candidate can therefore preview a
+ * non-NORTH ring frame that current placement can never form; fixing the placement convention is
+ * out of scope here.
  *
  * <p><b>Render stage / API:</b> {@link RenderLevelStageEvent.Stage#AFTER_PARTICLES} with a dedicated
  * unlit translucent line {@link RenderType} targeting {@link RenderStateShard#PARTICLES_TARGET},
@@ -96,7 +108,7 @@ public final class ClientGhostPreview {
     @Nullable private static Candidate cached;
 
     @Nullable private static String lastHintCandidate;
-    private static long lastHintTick = Long.MIN_VALUE;
+    private static long lastHintTick = GhostPreviewScoring.NO_HINT_TICK;
 
     private ClientGhostPreview() {
     }
@@ -130,13 +142,23 @@ public final class ClientGhostPreview {
                 GateDetector.facingIndex(playerFacing)
         };
 
-        String key = heldKind + "|" + anchor.getX() + "," + anchor.getY() + "," + anchor.getZ()
+        String key = mc.level.dimension().location() + "@" + System.identityHashCode(mc.level)
+                + "|" + heldKind + "|" + anchor.getX() + "," + anchor.getY() + "," + anchor.getZ()
                 + "|" + facings[0] + "," + facings[1];
         long now = mc.level.getGameTime();
-        if (cached == null || !key.equals(cacheKey) || now - lastComputeTick >= REFRESH_TICKS) {
+        if (cached == null || !key.equals(cacheKey)
+                || lastComputeTick < 0 || (now >= lastComputeTick && now - lastComputeTick >= REFRESH_TICKS)) {
             cached = GhostPreviewScoring.bestCandidate(
                     anchor.getX(), anchor.getY(), anchor.getZ(), facings,
-                    (x, y, z, expectedFacing) -> kindAt(mc.level.getBlockState(new BlockPos(x, y, z)), expectedFacing));
+                    (x, y, z, expectedFacing) -> {
+                        BlockPos pos = new BlockPos(x, y, z);
+                        // ClientLevel.getBlockState substitutes an all-air chunk for unloaded positions;
+                        // isLoaded (ClientChunkCache.hasChunk, no forced load) keeps them UNKNOWN instead.
+                        if (!mc.level.isLoaded(pos)) {
+                            return GhostPreviewScoring.UNKNOWN;
+                        }
+                        return kindAt(mc.level.getBlockState(pos), expectedFacing);
+                    });
             cacheKey = key;
             lastComputeTick = now;
         }
@@ -150,7 +172,8 @@ public final class ClientGhostPreview {
         // Legend hint: once per candidate change, throttled so it never spams the action bar.
         String candidateKey = candidate.centerX() + "," + candidate.centerY() + ","
                 + candidate.centerZ() + "," + candidate.facing();
-        if (!candidateKey.equals(lastHintCandidate) && now - lastHintTick >= HINT_THROTTLE_TICKS) {
+        if (GhostPreviewScoring.shouldShowHint(
+                candidateKey, lastHintCandidate, now, lastHintTick, HINT_THROTTLE_TICKS)) {
             lastHintCandidate = candidateKey;
             lastHintTick = now;
             player.displayClientMessage(Component.translatable("ghost.hint.ring_preview"), true);
@@ -180,8 +203,9 @@ public final class ClientGhostPreview {
     private static void reset() {
         cacheKey = null;
         cached = null;
-        lastComputeTick = Long.MIN_VALUE;
+        lastComputeTick = GhostPreviewScoring.NO_HINT_TICK;
         lastHintCandidate = null;
+        lastHintTick = GhostPreviewScoring.NO_HINT_TICK;
     }
 
     @Nullable
@@ -204,8 +228,16 @@ public final class ClientGhostPreview {
         return null;
     }
 
-    /** Mirrors GateDetector's block-state classification, including FACING correctness. */
+    /**
+     * Mirrors GateDetector's block-state classification, including FACING correctness.
+     * For {@link GhostPreviewScoring#SUPPORT_QUERY}, answers the support cell's solidity directly
+     * ({@code support.isSolid()} on the server), since a gate/chevron block is solid as support.
+     */
+    @SuppressWarnings("deprecation") // BlockState.isSolid() is the 1.21.1 legacy "full collision" flag
     private static String kindAt(BlockState state, int expectedFacing) {
+        if (expectedFacing == GhostPreviewScoring.SUPPORT_QUERY) {
+            return state.isSolid() ? GhostPreviewScoring.SOLID : GhostPreviewScoring.OPEN;
+        }
         if (state.getBlock() instanceof GateBlock) {
             return GateDetector.facingIndex(state.getValue(GateBlock.FACING)) == expectedFacing
                     ? GhostPreviewScoring.GATE : GhostPreviewScoring.GATE_WRONG_FACING;

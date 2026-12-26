@@ -5,6 +5,7 @@ import io.github.lo3chan.doomgate.geometry.GateGeometry.Offset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Pure, stateless candidate inference + cell scoring for the client ghost preview (SPEC §5.4).
@@ -22,7 +23,18 @@ import java.util.Objects;
  * at least {@link #MIN_BAND_MATCHES} of the 60 band cells match. Among qualifying candidates,
  * higher band matches win first (ring evidence must dominate the 37 mostly-air aperture cells),
  * then higher total matched checks (mirroring {@code GateDetector.Result.matchedCells}), then
- * anchor match, with candidate order as a deterministic tie-breaker.
+ * anchor match. <b>A strictly unique top interpretation is required:</b> if another distinct
+ * interpretation (different center or facing) ties the winner on all three ranking keys, the
+ * result is {@code null} (no preview) rather than an arbitrary iteration-order winner. This
+ * suppresses confident wrong-centre ghosts on early collinear builds (1–4 blocks in a row without
+ * a solid plinth under the master), where several centres score identically; a solid plinth adds
+ * the support check and disambiguates the true centre.
+ *
+ * <p><b>Unloaded cells:</b> {@link KindLookup} may return {@link #UNKNOWN} when a cell's chunk is
+ * not loaded on the client. Unknown cells are excluded from both match and mismatch counts and are
+ * never added to the overlay cell lists; candidates are ranked on known cells only and remain
+ * subject to the same tie-suppression rule. The server detector loads/generates chunks on demand
+ * and therefore never sees {@code UNKNOWN}, so the client preview is advisory parity only.
  *
  * <p>No Minecraft classes are referenced here; all lookups go through {@link KindLookup}, so this
  * can be unit tested headlessly with a plain integer-coordinate snapshot.
@@ -36,6 +48,19 @@ public final class GhostPreviewScoring {
     public static final String CHEVRON_WRONG_FACING = "chevron_wrong_facing";
     public static final String OPEN = "open";
     public static final String SOLID = "solid";
+    /** Cell whose chunk is not loaded on the client: excluded from scoring and never outlined. */
+    public static final String UNKNOWN = "unknown";
+
+    /**
+     * Special {@code expectedFacing} value for the support-cell query in {@link KindLookup}:
+     * asks whether the cell is solid ({@code SOLID} / {@code OPEN} / {@code UNKNOWN}), matching
+     * {@code GateDetector}'s {@code support.isSolid()} instead of the ring-kind strings (a
+     * gate/chevron block placed as support is solid on the server).
+     */
+    public static final int SUPPORT_QUERY = -1;
+
+    /** Sentinel for "no hint shown yet" in the pure throttle decision. */
+    public static final long NO_HINT_TICK = Long.MIN_VALUE;
 
     /** Minimum number of matching band cells when the anchor itself does not match its expected kind. */
     public static final int MIN_BAND_MATCHES = 3;
@@ -55,15 +80,21 @@ public final class GhostPreviewScoring {
     public record Cell(int x, int y, int z, CellKind kind) {
     }
 
-    /** Pure kind lookup by integer world coordinates, aware of the candidate ring's facing. */
+    /**
+     * Pure kind lookup by integer world coordinates, aware of the candidate ring's facing.
+     * Returns {@link #UNKNOWN} for cells whose chunk is not loaded on the client. When
+     * {@code expectedFacing == SUPPORT_QUERY}, answers the solid-support question instead of
+     * classifying a ring/socket cell.
+     */
     @FunctionalInterface
     public interface KindLookup {
         String kindAt(int x, int y, int z, int expectedFacing);
     }
 
     /**
-     * Winning candidate interpretation of {@code anchor}, or {@code null} when no candidate meets
-     * the heuristic threshold.
+     * Strictly unique winning candidate interpretation of {@code anchor}, or {@code null} when no
+     * candidate meets the heuristic threshold OR the top score is tied between distinct
+     * interpretations (see class javadoc).
      *
      * @param anchorX/Y/Z       targeted anchor block position
      * @param candidateFacings  gate facing indices (0=NORTH..3=WEST), in priority order
@@ -74,6 +105,7 @@ public final class GhostPreviewScoring {
         Objects.requireNonNull(candidateFacings, "candidateFacings");
         Objects.requireNonNull(lookup, "lookup");
         Candidate best = null;
+        boolean ambiguous = false;
         int seenFacings = 0;
         for (int facing : candidateFacings) {
             int bit = 1 << (facing & 3);
@@ -89,12 +121,36 @@ public final class GhostPreviewScoring {
                 if (!qualifies(candidate)) {
                     continue;
                 }
-                if (best == null || isBetter(candidate, best)) {
+                if (best == null) {
                     best = candidate;
+                    ambiguous = false;
+                } else if (sameRanking(candidate, best)) {
+                    if (!sameInterpretation(candidate, best)) {
+                        ambiguous = true;
+                    }
+                } else if (isBetter(candidate, best)) {
+                    best = candidate;
+                    ambiguous = false;
                 }
             }
         }
-        return best;
+        return ambiguous ? null : best;
+    }
+
+    /**
+     * Pure actionbar-hint throttle decision (client calls this with {@link #NO_HINT_TICK} as the
+     * initial/reset {@code lastHintTick}). Fires once per candidate change, at most once per
+     * {@code throttleTicks}, without subtraction overflow on the initial sentinel.
+     */
+    public static boolean shouldShowHint(@Nullable String candidateKey, @Nullable String lastHintCandidate,
+                                         long now, long lastHintTick, int throttleTicks) {
+        if (candidateKey == null || candidateKey.equals(lastHintCandidate)) {
+            return false;
+        }
+        if (lastHintTick < 0) {
+            return true; // NO_HINT_TICK sentinel: first hint since start/reset
+        }
+        return now >= lastHintTick && now - lastHintTick >= throttleTicks;
     }
 
     /**
@@ -112,6 +168,9 @@ public final class GhostPreviewScoring {
             int[] delta = GateGeometry.worldDelta(offset, facing);
             int x = centerX + delta[0], y = centerY + delta[1], z = centerZ + delta[2];
             String kind = lookup.kindAt(x, y, z, facing);
+            if (UNKNOWN.equals(kind)) {
+                continue; // unloaded chunk: exclude from match/mismatch counts and from overlay
+            }
             if (GATE.equals(kind)) {
                 ringMatches++;
             } else if (OPEN.equals(kind)) {
@@ -125,6 +184,9 @@ public final class GhostPreviewScoring {
             int[] delta = GateGeometry.worldDelta(offset, facing);
             int x = centerX + delta[0], y = centerY + delta[1], z = centerZ + delta[2];
             String kind = lookup.kindAt(x, y, z, facing);
+            if (UNKNOWN.equals(kind)) {
+                continue;
+            }
             if (CHEVRON.equals(kind)) {
                 socketMatches++;
             } else if (OPEN.equals(kind)) {
@@ -144,7 +206,8 @@ public final class GhostPreviewScoring {
         }
 
         int masterY = centerY - GateGeometry.CENTER_FROM_MASTER.v();
-        boolean supportSolid = SOLID.equals(lookup.kindAt(centerX, masterY - 1, centerZ, facing));
+        boolean supportSolid = SOLID.equals(
+                lookup.kindAt(centerX, masterY - 1, centerZ, SUPPORT_QUERY));
 
         int bandMatches = ringMatches + socketMatches;
         int[] anchorDelta = GateGeometry.worldDelta(anchorOffset, facing);
@@ -173,12 +236,26 @@ public final class GhostPreviewScoring {
         return a.anchorMatches() && !b.anchorMatches();
     }
 
+    private static boolean sameRanking(Candidate a, Candidate b) {
+        return a.bandMatches() == b.bandMatches()
+                && a.matchedChecks() == b.matchedChecks()
+                && a.anchorMatches() == b.anchorMatches();
+    }
+
+    private static boolean sameInterpretation(Candidate a, Candidate b) {
+        return a.centerX() == b.centerX() && a.centerY() == b.centerY()
+                && a.centerZ() == b.centerZ() && a.facing() == b.facing();
+    }
+
     /**
-     * @param bandMatches    matching cells among the 60 band cells (51 ring + 9 sockets)
-     * @param matchedChecks  total matches out of {@code 51 + 9 + 37 + 1 = 98}, mirroring GateDetector
+     * One inferred ring interpretation and its problem cells to outline.
+     *
+     * @param bandMatches    matching cells among the 60 band cells (51 ring + 9 sockets), on known cells
+     * @param matchedChecks  total matches out of {@code 51 + 9 + 37 + 1 = 98} on known cells,
+     *                       mirroring GateDetector when every cell's chunk is loaded
      * @param anchorMatches  anchor cell holds its expected block kind with the candidate FACING
-     * @param missing        open band cells needing placement
-     * @param misplaced      occupied band cells with the wrong kind or wrong FACING
+     * @param missing        open band cells needing placement (unknown cells excluded)
+     * @param misplaced      occupied band cells with the wrong kind or wrong FACING (unknown cells excluded)
      */
     public record Candidate(int centerX, int centerY, int centerZ, int facing,
                             int bandMatches, int matchedChecks, boolean anchorMatches,
