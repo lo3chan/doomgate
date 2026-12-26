@@ -32,20 +32,23 @@ Source baseline (quoted from `aeroscapes-server` docs at the sha above):
 | `defaultconfigs/` | `/data/defaultconfigs/` | `README.md:24`, `:37-38`; `TUNE-FINAL-REPORT.md:113` |
 | `global_packs/` | `/data/global_packs/` | `README.md:21`, `:37`; `TUNE-FINAL-REPORT.md:113` |
 | `world_datapacks/zzz_fix_*.zip` | `/data/aeroscapes_world/datapacks/` | `TUNE-FINAL-REPORT.md:114` (4 zips) |
+| `resourcepacks/` | `/data/resourcepacks/` | `README.md:22`, `:37` (`VillagerNews_CEM.zip`) |
 | `client/` | `/data/automodpack/host-modpack/main/` | `README.md:26`: "AutoModpack client pack (`/data/automodpack/host-modpack/main`)" |
 | `client/config/entityculling.json` | `/data/automodpack/host-modpack/main/config/entityculling.json` | `OPS-RUNBOOK.md:219-224` |
 | `automodpack/automodpack-server.json`, `automodpack-client.json` | `/data/automodpack/` | `README.md:27`, `:38-39`; `TUNE-FINAL-REPORT.md:115` |
 | `server/user_jvm_args.txt` | `/data/user_jvm_args.txt` | `TUNE-FINAL-REPORT.md:115`; live file shipped as `server/user_jvm_args.txt` |
 | `server/server.properties.example` | `/data/server.properties` | merge keys only (§2.5); `README.md:40-41` says fresh copy needs a fresh `rcon.password` |
 | `world-datapacks/aeroscapes_world/` | `/data/aeroscapes_world/datapacks/` (already live snapshot) | `README.md:28`: "Datapacks from the live world save" — do **not** bulk-overwrite; only zzz zips are new tune output |
+| `world-datapacks/world/` | **not synced** (legacy `world/` save) | `README.md:29`: "Datapacks from the legacy `world/` save" (`isabels_aeroscapes_extras.zip`, `isabels_aeroscapes_structure_fixes.zip`) |
 | `mods_disabled/` | **not synced** | live `mods_disabled/` does not load; just delete the retired DnT jar from live `/data/mods/` (§2.1) |
-| `scripts/` | `/data/scripts/` | `README.md:23`; live scripts reference `/data/scripts/btrfs_snapshot.sh` / `btrfs_snapshot_daemon.sh` |
+| `scripts/` | `/data/scripts/` | `README.md:23`, `:37`; live scripts reference `/data/scripts/btrfs_snapshot.sh` / `btrfs_snapshot_daemon.sh` (`scripts/entrypoint_wrapper.sh:8-10`, `scripts/btrfs_snapshot_daemon.sh:30`) |
 
 Note the two similarly named repo dirs:
 
 - `world-datapacks/aeroscapes_world/` = snapshot of the **live world save's**
-  datapack folders (`ancient_aether_loot_fix`, `ancient_aether_recipes_fix`,
-  `bat_membranes`) — already in the live world, not a tune delivery.
+  datapack folders (`altar_custom_repairs`, `ancient_aether_loot_fix`,
+  `ancient_aether_recipes_fix`, `bat_membranes`) — already in the live world,
+  not a tune delivery.
 - `world_datapacks/` = the **4 tune fix zips** (`zzz_fix_biome_saplings.zip`,
   `zzz_fix_gyro_joystick.zip`, `zzz_fix_tags.zip`, `zzz_fix_wares.zip`) to
   copy into `/data/aeroscapes_world/datapacks/`.
@@ -89,6 +92,8 @@ On host `itso` (inside the container / `/data` volume):
    cp -a /data/config "$BACKUP/config"
    cp -a /data/defaultconfigs "$BACKUP/defaultconfigs"
    cp -a /data/global_packs "$BACKUP/global_packs"
+   cp -a /data/resourcepacks "$BACKUP/resourcepacks"
+   cp -a /data/scripts "$BACKUP/scripts"
    cp -a /data/aeroscapes_world/datapacks "$BACKUP/world_datapacks"
    cp -a /data/automodpack/host-modpack/main "$BACKUP/host-pack-main"
    cp -a /data/server.properties "$BACKUP/server.properties"
@@ -217,8 +222,10 @@ ls -1 /data/aeroscapes_world/datapacks/zzz_fix_*.zip   # expect 4:
 Source: `TUNE-FINAL-REPORT.md:114`; world is `/data/aeroscapes_world`
 (`level-name=aeroscapes_world` in `server/server.properties.example`, and
 `scripts/btrfs_snapshot.sh` reads `/data/${LEVEL_NAME}` defaulting to
-`aeroscapes_world`). Do **not** delete or replace the existing
-`ancient_aether_*` / `bat_membranes` packs already in that directory.
+`aeroscapes_world`). Do **not** delete or replace the existing live-world
+snapshot packs already in that directory: `altar_custom_repairs`
+(`world-datapacks/aeroscapes_world/altar_custom_repairs/`), `ancient_aether_*`,
+and `bat_membranes`.
 
 ### 2.5 `server.properties` key-by-key merge (do NOT overwrite the file)
 
@@ -275,6 +282,19 @@ cp -v automodpack/automodpack-server.json automodpack/automodpack-client.json /d
 # -Xlog gc file requires logs/ to exist before JVM start (TUNE-REVIEW-ffapi-ns-jvm.md §3)
 mkdir -p /data/logs
 ```
+
+### 2.7 `resourcepacks/` and `scripts/`
+
+```sh
+rsync -a --delete resourcepacks/ /data/resourcepacks/
+rsync -a --delete scripts/ /data/scripts/     # preserves executable bits
+ls /data/resourcepacks/VillagerNews_CEM.zip
+ls -l /data/scripts/*.sh                      # 5 scripts (btrfs_* + entrypoint_wrapper)
+```
+
+`README.md:22`, `:37` → `/data/resourcepacks/`; `README.md:23`, `:37` plus
+`scripts/entrypoint_wrapper.sh:8-10` and `scripts/btrfs_snapshot_daemon.sh:30`
+→ `/data/scripts/*.sh` (the live 30-min daemon is already running).
 
 ## 3. Client delivery (AutoModpack host pack) — **before restart**
 
@@ -359,7 +379,7 @@ grep -F 'Could not assign Space Location' "$LOG"
 # expect 0 hits (also check 'Could not assign Address Region' = 0)
 
 # 7. Recipe count loaded + no recipe parse errors
-grep -E 'Loaded [0-9]+ recipes' "$LOG"     # expect a non-empty loaded count
+grep -E 'Loaded [0-9]+ recipes' "$LOG"     # expect "Loaded 16941 recipes" ([minecraft/RecipeManager])
 grep -iE 'Parsing error loading recipe|Couldn.t parse recipe|Failed to load recipe' "$LOG"
 # expect 0 hits
 
@@ -425,56 +445,80 @@ In-game visual / functional smoke:
 
 ## 5. Rollback
 
-Backups are from §1 (`/data/backups/pre-tune-<date>/` + optional Btrfs
-world snapshot). Restore flow:
+Backups are from §1 (`/data/backups/pre-tune-<date>/` for mods/config/
+defaultconfigs/global_packs/resourcepacks/scripts/host-pack/datapacks/
+properties, plus the pre-tune Btrfs world snapshot
+`/data/backups/snapshots/world_<date>_pre-tune`).
+
+**Doomgate rollback rule (read first).** Removing
+`doomgate-1.21.1-1.0.0.jar` while keeping a world that contains placed
+Doomgate blocks is destructive (`RELEASE.md:239-247`): those blocks
+(`doomgate:gate_block`, `doomgate:chevron_block`, `doomgate:dhd_block`) have
+no vanilla equivalent, so they become unknown/air and lose geometry/dialer
+bindings; open IP-mode connections also leave orphaned `doomgate:`-tagged
+global portals/loaders in `GlobalPortalStorage` that nothing sweeps once the
+mod is gone. Therefore pick one of these two paths:
+
+1. **Full rollback (default) — restore mods + config + world TOGETHER.**
+   Restore every server tree from `$BACKUP` **and** restore
+   `/data/aeroscapes_world` from the §1 pre-tune Btrfs snapshot (or a
+   matching pre-deploy world backup), so world, mods, and configs all match
+   the pre-deploy state. Restoring the world snapshot removes everything
+   placed since it, including Doomgate blocks, so no manual gate removal is
+   needed before the restore.
+2. **Keep the current world — keep the Doomgate jar installed.** If you do
+   not restore the world snapshot, do **not** remove the Doomgate mod while
+   any placed gate blocks exist: either full-restore the world (path 1) or
+   forward-fix with Doomgate retained (reverting Sable/Sodium/configs only is
+   fine while the Doomgate jar stays). Removing Doomgate from the current
+   world is safe only if you first, with Doomgate still installed, close every
+   active connection and remove **all** placed Doomgate ring/chevron blocks
+   and Doom Dialers in `aeroscapes_world`, `aeroscapes_skyworld`, and every
+   loaded world; then stop and remove the jar. Leftover
+   `world/data/doomgate.dat` is orphaned and harmless once no blocks remain.
+
+Restore flow (path 1 — full rollback):
 
 ```sh
 # 1. Stop the server cleanly first (rcon-cli save-all flush; rcon-cli stop).
 DATE=$(date +%Y-%m-%d); BACKUP=/data/backups/pre-tune-${DATE}
-# 2. Restore server files (mods/config/defaultconfigs/global_packs/datapacks):
-rm -rf /data/mods /data/config /data/defaultconfigs /data/global_packs
+# 2. Restore the world from the pre-tune Btrfs snapshot (do this as part of
+#    full rollback; scripts/btrfs_restore.sh restores /data/aeroscapes_world
+#    only, stops the server itself, and takes a safety snapshot first):
+ls /data/backups/snapshots/ | grep _pre-tune     # pick the pre-tune snapshot id
+/data/scripts/btrfs_restore.sh <snapshot_id>
+# 3. Restore server files (mods/config/defaultconfigs/global_packs/
+#    resourcepacks/scripts/datapacks/host-pack/properties):
+rm -rf /data/mods /data/config /data/defaultconfigs /data/global_packs \
+       /data/resourcepacks /data/scripts /data/aeroscapes_world/datapacks \
+       /data/automodpack/host-modpack/main
 cp -a "$BACKUP/mods" /data/mods
 cp -a "$BACKUP/config" /data/config
 cp -a "$BACKUP/defaultconfigs" /data/defaultconfigs
 cp -a "$BACKUP/global_packs" /data/global_packs
+cp -a "$BACKUP/resourcepacks" /data/resourcepacks
+cp -a "$BACKUP/scripts" /data/scripts
 cp -a "$BACKUP/world_datapacks" /data/aeroscapes_world/datapacks
-cp -a "$BACKUP/host-pack-main" /data/automodpack/host-pack-main
+cp -a "$BACKUP/host-pack-main" /data/automodpack/host-modpack/main
 cp -a "$BACKUP/server.properties" /data/server.properties
-# 3. Optional world-only restore from the house Btrfs snapshot:
-#    scripts/btrfs_restore.sh <snapshot_id> restores /data/aeroscapes_world
-#    only (stops server itself; takes a safety snapshot first). It does NOT
-#    restore mods/config — restore those from $BACKUP as above.
 # 4. Start container and re-run §4.2 greps (expect pre-tune state:
 #    sable 2.0.6 patched + sodium 0.8.13 in host pack).
 ```
 
-**Doomgate rollback WARN (do not skip).** Removing Doomgate from a world
-with placed Doomgate blocks/dialers is destructive (`RELEASE.md:239-247`):
+For path 2 (keep current world), do **not** run step 3's mods restore that
+drops Doomgate while gates exist: preserve `doomgate-1.21.1-1.0.0.jar` and its
+config (revert only the files you mean to change, e.g. the Sable/Sodium
+pair), or forward-fix. Only if Doomgate must be removed from the kept world,
+perform the gate-removal step above first.
 
-- Doomgate blocks (`doomgate:gate_block`, `doomgate:chevron_block`,
-  `doomgate:dhd_block`) have no vanilla equivalent; removing the jar while
-  gates exist turns them into unknown/air blocks and loses geometry/dialer
-  bindings. Open connections in IP mode also leave orphaned
-  `doomgate:`-tagged global portals/loaders in `GlobalPortalStorage` that
-  nothing sweeps once the mod is gone.
-- **Safe rollback to the §1 backup** (taken before deploy, therefore before
-  any Doomgate blocks were placed) is safe for the world: restore the
-  pre-tune world/datapacks snapshot as well if the world was already
-  touched, or simply restore the pre-tune `/data/modlist` + configs and no
-  gates exist.
-- **If rollback happens AFTER players have built gates:** first (with
-  Doomgate still installed) close every active connection and remove **all**
-  placed Doomgate ring blocks, locksockets and Doom Dialers in
-  `aeroscapes_world`, `aeroscapes_skyworld`, and any loaded world; then
-  stop/remove the jar/restore. **Never restore a backup that predates
-  gate placements without first removing placed gates** (or restore a
-  post-gate-removal backup). Leftover `world/data/doomgate.dat` is orphaned
-  and harmless once no blocks remain; leave it for clean reinstall.
-- Sable/Sodium rollback jars (if reverting the paired swap):
-  `/tmp/opencode/aero-boot/old-jars/` — Sable 2.0.6 patched sha256
-  `ba6798ee…`, Sodium 0.8.13 sha256 `575d187b…` (`OPS-RUNBOOK.md:205-207`;
-  `SABLE207-PREP.md` §5.2). Re-copy repo `client/` → live host pack and
-  restart to regenerate `automodpack-content.json`.
+- Sable/Sodium rollback jars (if reverting the paired swap): use `$BACKUP/mods`
+  from §1, not the sandbox `/tmp/opencode/aero-boot/old-jars/` path (not on
+  host `itso`). Sable 2.0.6 patched sha256 `ba6798ee…`, Sodium 0.8.13 sha256
+  `575d187b…` (`OPS-RUNBOOK.md:205-207`; `SABLE207-PREP.md` §5.2). For the
+  client host pack, restore the backed-up `$BACKUP/host-pack-main` (contains
+  the pre-deploy Sodium 0.8.13 / Sable 2.0.6 copies); repo `client/` has no
+  old Sable server jar to re-copy. Restart to regenerate
+  `automodpack-content.json`.
 
 ## 6. Prism-side (players)
 
@@ -512,7 +556,7 @@ exceed ~8G). The server runs `-Xmx6G -Xms6G` (`server/user_jvm_args.txt`).
 ## 7. Sign-off checklist
 
 - [ ] Repo main pulled and `git lfs pull`; head sha recorded
-- [ ] 0 players, `save-all flush`, pre-tune backup of mods/config/defaultconfigs/global_packs/world datapacks/host-pack/properties + Btrfs world snapshot
+- [ ] 0 players, `save-all flush`, pre-tune backup of mods/config/defaultconfigs/global_packs/resourcepacks/scripts/world datapacks/host-pack/properties + Btrfs world snapshot
 - [ ] `/data/mods` = 159 jars (no waystones×2, no DnT, no Sable 2.0.6; Doomgate 1.0.0; Sable 2.0.7 patched priority=1500; FFAPI present)
 - [ ] `/data/config` = 301 files incl. tuned DH/IP; `/data/defaultconfigs` has doomgate template; `/data/global_packs` = 191 files
 - [ ] 4 `zzz_fix_*.zip` in `/data/aeroscapes_world/datapacks/`
@@ -522,7 +566,7 @@ exceed ~8G). The server runs `-Xmx6G -Xms6G` (`server/user_jvm_args.txt`).
 - [ ] Clean restart; §4.2 greps pass; manifest has entityculling/sodium/doomgate/sable entries
 - [ ] Player join: Sable 2.0.7 + Veil 4.6.0 + Sodium 0.8.15, no incompat/mixin crash, nested contraption rotation test, Doomgate dial smoke
 - [ ] No `doomgate:iris_block` warnings; ≤ baseline ERROR signatures (0 new)
-- [ ] Rollback WARN understood: remove placed gates before any rollback past gate placements
+- [ ] Rollback rule understood: full rollback = mods+config+world together; keeping current world ⇒ keep Doomgate jar (never remove mod with placed blocks)
 
 ## Sources / verification limits
 
@@ -535,10 +579,10 @@ exceed ~8G). The server runs `-Xmx6G -Xms6G` (`server/user_jvm_args.txt`).
   `server/server.properties.example`; `scripts/btrfs_snapshot.sh`),
   `/data/backups/snapshots` (`scripts/btrfs_snapshot.sh`), `/data/logs`
   (`scripts/btrfs_snapshot_daemon.sh`; `TUNE-REVIEW-ffapi-ns-jvm.md` §3).
-- Not verified from repo docs (flagged): exact NeoForge log wording for
-  "Loaded N recipes" (inferred vanilla/NeoForge RecipeManager line) and
-  whether the live `ERROR` residual count is 7 vs 6 (sandbox baseline 7
-  includes an e4mc-only error; measure live at deploy per
-  `TUNE-FINAL-REPORT.md:123`). Live btrfs script path `/data/scripts/*.sh`
+- Recipe-boot line verified from the archive boot log: `Loaded 16941 recipes`
+  (`[minecraft/RecipeManager]`), matching the §4.2 grep.
+- Not verified from repo docs (flagged): whether the live `ERROR` residual
+  count is 7 vs 6 (sandbox baseline 7 includes an e4mc-only error; measure
+  live at deploy per `TUNE-FINAL-REPORT.md:123`). Live btrfs script path `/data/scripts/*.sh`
   is quoted by `scripts/entrypoint_wrapper.sh` and the 30-min daemon script,
   not directly from README.
