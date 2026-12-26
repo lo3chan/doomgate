@@ -10,9 +10,12 @@ import io.github.lo3chan.doomgate.geometry.GateGeometry.Offset;
 import io.github.lo3chan.doomgate.init.ModBlocks;
 import io.github.lo3chan.doomgate.multiblock.GateDetector;
 import io.github.lo3chan.doomgate.network.BridgeMode;
+import io.github.lo3chan.doomgate.travel.Facing4;
+import io.github.lo3chan.doomgate.travel.Vec3d;
 import io.github.lo3chan.doomgate.stargate.ConnectionManager;
 import io.github.lo3chan.doomgate.stargate.GateAddressing;
 import io.github.lo3chan.doomgate.stargate.GateState;
+import java.lang.reflect.Method;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -56,8 +59,16 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  * FallbackTravelGameTests). Dial steps are likewise late, keeping this
  * suite's IP connection records out of other suites' early global-empty
  * checks (persistence cleanup, dialer unknown-address assert, ~tick 0-41).
- * The entity-crossing test dials NORTH -&gt; EAST so a transposed/inverted
- * frame rotation would misplace the exit and fail the geometry assert.
+ * The entity-crossing tests dial NORTH -&gt; EAST (perpendicular) and
+ * NORTH -&gt; NORTH, with <b>strict FIX-4 exit asserts</b> (signed side-of-plane,
+ * lateral mirror sign/magnitude, exit-velocity direction, ≤1.5 radius):
+ * the pre-fix 4.0-radius centre assert passed even with the transposed
+ * quaternion (Rᵀ) that sent the pig out of B's back (REVIEW-ipbridge §7).
+ * Two later tests reuse the 302/314 and 325/337 bands <i>after</i> tests
+ * (1)/(2) have finished and cleaned up (~t233/~t242), the same late-reuse
+ * pattern as the Fallback bands above; a reflection-only hand-check test
+ * pins the quaternion itself for all 16 facing pairs without referencing
+ * IP types (classloader isolation, above).
  */
 @GameTestHolder("doomgate")
 @PrefixGameTestTemplate(false)
@@ -114,7 +125,19 @@ public final class IPBridgeGameTests {
                 .thenSucceed();
     }
 
-    /** (2) A no-gravity pig driven through the source plane emerges at the destination gate (IP transport). */
+    /**
+     * (2) A no-gravity pig driven through the source plane emerges at the destination gate (IP transport).
+     *
+     * <p>FIX-4 strict version (REVIEW-ipbridge §7): entry is at lateral
+     * {@code u=+1.5} (right of entry) and only 1.5 blocks in front of A's
+     * plane, with a short 10-tick run at 0.6 b/t so the exit point is
+     * predictable to ≤1.5 blocks. Asserts: signed distance to B's plane
+     * {@code > +0.5} on the EAST front side (the transposed-quaternion bug
+     * exited behind/west of the plane), lateral mirror {@code u'≈−1.5}
+     * (sign-flipped, not same-sign), and exit velocity along {@code +n_E}
+     * (bug: westbound into B's back). Entry velocity is southbound
+     * ({@code +Z}) through the NORTH front; correct R maps it to eastbound.
+     */
     @GameTest(template = "empty", timeoutTicks = 800)
     public static void ip_bridge_entity_crosses_seamlessly(GameTestHelper helper) {
         BlockPos centerA = new BlockPos(0, 325, 0);
@@ -139,20 +162,21 @@ public final class IPBridgeGameTests {
                     assertOpenIp(helper, centerA, centerB, connRef[0]);
                     helper.assertTrue(PortalBridge.hasPair(connRef[0]),
                             "IP pair should exist before the crossing attempt");
-                    Entity pig = spawnPig(helper, framePoint(centerA, Direction.NORTH, 0.0, -0.5, 2.5));
+                    // Entry: u=+1.5 right-of-entry, 1.5 in front of A's NORTH plane.
+                    Entity pig = spawnPig(helper, framePoint(centerA, Direction.NORTH, 1.5, -0.5, 1.5));
                     pigRef[0] = pig;
                 })
                 .thenIdle(2)
                 .thenExecute(() -> {
                     Entity pig = pigRef[0];
-                    assertNearRel(helper, pig, framePoint(centerA, Direction.NORTH, 0.0, -0.5, 2.5), 1.5,
-                            "pig should be seeded at A's front before crossing");
+                    assertNearRel(helper, pig, framePoint(centerA, Direction.NORTH, 1.5, -0.5, 1.5), 1.5,
+                            "pig should be seeded at A's front (u=+1.5) before crossing");
                     // Southbound (+Z) through the NORTH-facing source plane, in small
                     // per-tick steps so Immersive Portals' own movement/portal checks
                     // (not a scripted teleport) perform the transport.
-                    pig.setDeltaMovement(0.0, 0.0, 0.35);
+                    pig.setDeltaMovement(0.0, 0.0, 0.6);
                 })
-                .thenIdle(16)
+                .thenIdle(10)
                 .thenExecute(() -> {
                     Entity pig = pigRef[0];
                     helper.assertTrue(pig.isAlive() && !pig.isRemoved(),
@@ -160,8 +184,9 @@ public final class IPBridgeGameTests {
                     helper.assertTrue(pig.level() == helper.getLevel(),
                             "pig should be in the (same) destination level after crossing, got "
                                     + pig.level().dimension().location());
-                    assertNearRel(helper, pig, frontExitOf(centerB, Direction.EAST), 4.0,
-                            "pig should emerge at B's (EAST) front exit after IP transport");
+                    // Strict exit frame: front side, mirrored lateral, ≤1.5 radius.
+                    assertStrictExit(helper, pig, centerB, Direction.EAST,
+                            -1.5, +1.25, +1);
                     double distToSrc = pig.position().distanceTo(
                             helper.absoluteVec(frontOf(centerA, Direction.NORTH)));
                     helper.assertTrue(distToSrc > 10.0,
@@ -219,6 +244,139 @@ public final class IPBridgeGameTests {
                     GateBlockEntity beB = masterBE(helper, centerB);
                     helper.assertTrue(beA.getState() == GateState.IDLE && beB.getState() == GateState.IDLE,
                             "both gates should collapse to IDLE, got A=" + beA.getState() + " B=" + beB.getState());
+                    cleanupPair(helper, centerA, centerB);
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * (4) FIX-4 hand-checks on the quaternion itself, all 16 facing pairs,
+     * reached reflectively so this class still references zero IP types.
+     * Pins REVIEW-ipbridge cases: N→N is 180° about Y; N→E is +90° about Y
+     * with {@code q=(0,+√2/2,0,+√2/2)} (rows gave {@code q_y=−√2/2}).
+     */
+    @GameTest(template = "empty", timeoutTicks = 200)
+    public static void ip_frame_rotation_quaternion_hand_checks(GameTestHelper helper) {
+        helper.startSequence()
+                .thenIdle(1)
+                .thenExecute(() -> {
+                    assertIpPresent(helper);
+                    assertIpQuaternionHandChecks(helper);
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * (5) Same-facing N→N front cross, reusing the finished test-(1) band
+     * (302/314 NORTH/NORTH) after {@code ~t233} cleanup. Entry {@code u=+1.5}
+     * front, southbound; strict exit: B front side, {@code u'≈−1.5}, velocity
+     * along {@code +n_N} (northbound, −Z). This pair cannot detect the
+     * transpose bug (symmetric R) — it guards the same-facing path itself.
+     */
+    @GameTest(template = "empty", timeoutTicks = 900)
+    public static void ip_bridge_entity_crosses_same_facing(GameTestHelper helper) {
+        BlockPos centerA = new BlockPos(0, 302, 0);
+        BlockPos centerB = new BlockPos(0, 314, 0);
+        UUID[] connRef = new UUID[1];
+        Entity[] pigRef = new Entity[1];
+
+        helper.startSequence()
+                .thenIdle(250) // after test (1) finished+cleaned up (~t233); see class javadoc
+                .thenExecute(() -> {
+                    assertIpPresent(helper);
+                    placeRing(helper, centerA, Direction.NORTH);
+                    placeRing(helper, centerB, Direction.NORTH);
+                })
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    assertFormed(helper, centerA, centerB);
+                    connRef[0] = beginDialIp(helper, centerA, centerB);
+                })
+                .thenIdle(GateState.KAWOOSH_TICKS + 10)
+                .thenExecute(() -> {
+                    assertOpenIp(helper, centerA, centerB, connRef[0]);
+                    helper.assertTrue(PortalBridge.hasPair(connRef[0]),
+                            "IP pair should exist before the crossing attempt");
+                    Entity pig = spawnPig(helper, framePoint(centerA, Direction.NORTH, 1.5, -0.5, 1.5));
+                    pigRef[0] = pig;
+                })
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    Entity pig = pigRef[0];
+                    assertNearRel(helper, pig, framePoint(centerA, Direction.NORTH, 1.5, -0.5, 1.5), 1.5,
+                            "pig should be seeded at A's front (u=+1.5) before crossing");
+                    pig.setDeltaMovement(0.0, 0.0, 0.6); // southbound into NORTH front
+                })
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    Entity pig = pigRef[0];
+                    helper.assertTrue(pig.isAlive() && !pig.isRemoved(),
+                            "pig should still exist after crossing");
+                    assertStrictExit(helper, pig, centerB, Direction.NORTH,
+                            -1.5, +1.25, +1);
+                    pig.discard();
+                    cleanupPair(helper, centerA, centerB);
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * (6) Perpendicular REVERSE-direction front cross E→N (REVIEW-ipbridge
+     * follow-up #1), reusing the finished test-(2) band (325/337
+     * NORTH/EAST) after {@code ~t242} cleanup. Entry at B's EAST front
+     * ({@code u=+1.5}, westbound into B); strict exit at A: NORTH front
+     * side, {@code u'≈−1.5} in A's frame, velocity along {@code +n_N}.
+     * This exercises the <i>reverse</i> portal body + conjugated rotation
+     * that {@code createReversePortal} derives from our quaternion — the
+     * back-entry variant originally planned here does not apply to IP:
+     * IP portal entry is front-only ({@code SpecialFlatPortalShape
+     * .canCollideWith} requires in-front-of-portal; empirically a pig
+     * driven into A's back walked through untransported), while fallback
+     * mode covers back-entry semantics (FallbackTravelGameTests).
+     */
+    @GameTest(template = "empty", timeoutTicks = 900)
+    public static void ip_bridge_entity_crosses_reverse_direction(GameTestHelper helper) {
+        BlockPos centerA = new BlockPos(0, 325, 0);
+        BlockPos centerB = new BlockPos(0, 337, 0);
+        UUID[] connRef = new UUID[1];
+        Entity[] pigRef = new Entity[1];
+
+        helper.startSequence()
+                .thenIdle(260) // after test (2) finished+cleaned up (~t242); see class javadoc
+                .thenExecute(() -> {
+                    assertIpPresent(helper);
+                    placeRing(helper, centerA, Direction.NORTH);
+                    placeRing(helper, centerB, Direction.EAST);
+                })
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    assertFormed(helper, centerA, centerB);
+                    connRef[0] = beginDialIp(helper, centerA, centerB);
+                })
+                .thenIdle(GateState.KAWOOSH_TICKS + 10)
+                .thenExecute(() -> {
+                    assertOpenIp(helper, centerA, centerB, connRef[0]);
+                    helper.assertTrue(PortalBridge.hasPair(connRef[0]),
+                            "IP pair should exist before the crossing attempt");
+                    // Reverse entry: B's EAST front, u=+1.5, 1.5 in front of B's plane.
+                    Entity pig = spawnPig(helper, framePoint(centerB, Direction.EAST, 1.5, -0.5, 1.5));
+                    pigRef[0] = pig;
+                })
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    Entity pig = pigRef[0];
+                    assertNearRel(helper, pig, framePoint(centerB, Direction.EAST, 1.5, -0.5, 1.5), 1.5,
+                            "pig should be seeded at B's front (u=+1.5) before reverse crossing");
+                    pig.setDeltaMovement(-0.6, 0.0, 0.0); // westbound into EAST front
+                })
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    Entity pig = pigRef[0];
+                    helper.assertTrue(pig.isAlive() && !pig.isRemoved(),
+                            "pig should still exist after crossing");
+                    assertStrictExit(helper, pig, centerA, Direction.NORTH,
+                            -1.5, +1.25, +1);
+                    pig.discard();
                     cleanupPair(helper, centerA, centerB);
                 })
                 .thenSucceed();
@@ -315,25 +473,143 @@ public final class IPBridgeGameTests {
                 message + " dist=" + dist + " pos=" + entity.position() + " expected=" + expected);
     }
 
+    /**
+     * FIX-4 strict exit asserts in the destination frame: signed side-of-plane
+     * ({@code >+0.5} front / {@code <−0.5} back — the old bug exited behind
+     * the plane on the wrong side), lateral mirror sign+magnitude
+     * ({@code |u'−expectedU| ≤ 1.5} and sign-flipped vs the +1.5 entry), exit
+     * velocity along the exit direction ({@code dot(v, exitSign·n_dst) > 0.1}),
+     * and ≤1.5-block radius to the expected exit point.
+     */
+    private static void assertStrictExit(GameTestHelper helper, Entity pig, BlockPos centerB,
+                                         Direction dstFacing, double expectedU,
+                                         double expectedSigned, int exitSign) {
+        Vec3 centreAbs = helper.absoluteVec(framePoint(centerB, dstFacing, 0.0, 0.0, 0.0));
+        Vec3 offset = pig.position().subtract(centreAbs);
+        Vec3 nrm = normalOf(dstFacing);
+        Vec3 rgt = rightOf(dstFacing);
+        double signed = offset.dot(nrm);
+        double uExit = offset.dot(rgt);
+        double vExit = offset.y;
+        if (exitSign > 0) {
+            helper.assertTrue(signed > 0.5,
+                    "pig must exit on B's FRONT side (signed>0.5), signed=" + signed
+                            + " u=" + uExit + " pos=" + pig.position() + " centreB=" + centreAbs);
+        } else {
+            helper.assertTrue(signed < -0.5,
+                    "pig must exit on B's BACK side (signed<-0.5), signed=" + signed
+                            + " u=" + uExit + " pos=" + pig.position() + " centreB=" + centreAbs);
+        }
+        helper.assertTrue(Math.abs(uExit - expectedU) <= 1.5,
+                "lateral mirror: exit u should be ≈" + expectedU + " (entry +1.5 mirrored), got u=" + uExit
+                        + " signed=" + signed + " pos=" + pig.position());
+        helper.assertTrue(Math.signum(uExit) == Math.signum(expectedU) && uExit != 0.0,
+                "lateral sign must be mirrored from +1.5 entry to " + expectedU + ", got u=" + uExit);
+        Vec3 vel = pig.getDeltaMovement();
+        double exitDot = vel.dot(nrm.scale(exitSign));
+        helper.assertTrue(exitDot > 0.1,
+                "pig must be moving away on the exit side, dot(v, exitDir)=" + exitDot + " v=" + vel
+                        + " signed=" + signed);
+        assertNearRel(helper, pig, framePoint(centerB, dstFacing, expectedU, -0.5, expectedSigned), 1.5,
+                "pig should emerge at B's expected strict exit point (u=" + expectedU
+                        + ", signed=" + expectedSigned + ")");
+        helper.assertTrue(Math.abs(vExit + 0.5) <= 1.5,
+                "exit vertical offset should stay ≈-0.5, got v=" + vExit);
+    }
+
+    /**
+     * Reflection hand-checks of {@code IPFrameRotation.quaternionBetween} for
+     * all 16 facing pairs: {@code rotate(n_src)=−n_dst},
+     * {@code rotate(right_src)=−right_dst}, {@code rotate(up)=up}; plus the
+     * pinned N→E quaternion {@code (0,+√2/2,0,+√2/2)} and N→N 180°-about-Y.
+     * Reflection keeps this class free of IP type references (isolation).
+     */
+    private static void assertIpQuaternionHandChecks(GameTestHelper helper) {
+        try {
+            Class<?> cls = Class.forName("io.github.lo3chan.doomgate.compat.ip.IPFrameRotation");
+            Method between = cls.getMethod("quaternionBetween", Facing4.class, Facing4.class);
+            for (Facing4 src : Facing4.values()) {
+                for (Facing4 dst : Facing4.values()) {
+                    Object q = between.invoke(null, src, dst);
+                    Method rotate = q.getClass().getMethod("rotate", Vec3.class);
+                    String ctx = "IP quaternion " + src + "->" + dst;
+                    assertVecNear(helper, toMcVec(dst.normal().negate()),
+                            (Vec3) rotate.invoke(q, toMcVec(src.normal())), ctx + " R·n_src=-n_dst");
+                    assertVecNear(helper, toMcVec(dst.right().negate()),
+                            (Vec3) rotate.invoke(q, toMcVec(src.right())), ctx + " R·right_src=-right_dst");
+                    assertVecNear(helper, toMcVec(Vec3d.UP),
+                            (Vec3) rotate.invoke(q, toMcVec(Vec3d.UP)), ctx + " R·up=up");
+                }
+            }
+            // Pinned hand-checks (REVIEW-ipbridge appendix cases 1+2).
+            Object qNE = between.invoke(null, Facing4.NORTH, Facing4.EAST);
+            double s = Math.sqrt(2.0) / 2.0;
+            helper.assertTrue(Math.abs(comp(qNE, "getY") - s) < 1e-9,
+                    "N->E quaternion qy must be +√2/2 (columns), got " + comp(qNE, "getY")
+                            + " q=(" + comp(qNE, "getX") + "," + comp(qNE, "getY") + ","
+                            + comp(qNE, "getZ") + "," + comp(qNE, "getW") + ")");
+            helper.assertTrue(Math.abs(comp(qNE, "getX")) < 1e-9 && Math.abs(comp(qNE, "getZ")) < 1e-9
+                            && Math.abs(comp(qNE, "getW") - s) < 1e-9,
+                    "N->E quaternion must be (0,+√2/2,0,+√2/2), got q=(" + comp(qNE, "getX") + ","
+                            + comp(qNE, "getY") + "," + comp(qNE, "getZ") + "," + comp(qNE, "getW") + ")");
+            Object qNN = between.invoke(null, Facing4.NORTH, Facing4.NORTH);
+            helper.assertTrue(Math.abs(Math.abs(comp(qNN, "getY")) - 1.0) < 1e-9
+                            && Math.abs(comp(qNN, "getW")) < 1e-9,
+                    "N->N quaternion must be 180° about Y (|qy|=1, qw=0), got q=(" + comp(qNN, "getX")
+                            + "," + comp(qNN, "getY") + "," + comp(qNN, "getZ") + "," + comp(qNN, "getW") + ")");
+        } catch (ReflectiveOperationException e) {
+            helper.assertTrue(false, "reflective IPFrameRotation hand-check failed: " + e);
+        }
+    }
+
+    private static double comp(Object quat, String getter) throws ReflectiveOperationException {
+        return (Double) quat.getClass().getMethod(getter).invoke(quat);
+    }
+
+    private static Vec3 toMcVec(Vec3d v) {
+        return new Vec3(v.x(), v.y(), v.z());
+    }
+
+    private static void assertVecNear(GameTestHelper helper, Vec3 expected, Vec3 actual, String msg) {
+        helper.assertTrue(expected.distanceTo(actual) < 1e-6,
+                msg + " expected=" + expected + " got=" + actual);
+    }
+
     // ------------------------------------------------------------------
     // Frame-relative placement (relative coords; rotation is identity in
     // this harness — see GateLifecycleGameTests, which relies on the same)
     // ------------------------------------------------------------------
 
+    /** Unit right vector of a horizontal facing (clockwise from above, SPEC §5.1). */
+    private static Vec3 rightOf(Direction facing) {
+        return switch (facing) {
+            case NORTH -> new Vec3(1.0, 0.0, 0.0);
+            case EAST -> new Vec3(0.0, 0.0, 1.0);
+            case SOUTH -> new Vec3(-1.0, 0.0, 0.0);
+            case WEST -> new Vec3(0.0, 0.0, -1.0);
+            default -> throw new IllegalArgumentException("not horizontal: " + facing);
+        };
+    }
+
+    /** Unit front normal of a horizontal facing. */
+    private static Vec3 normalOf(Direction facing) {
+        return switch (facing) {
+            case NORTH -> new Vec3(0.0, 0.0, -1.0);
+            case EAST -> new Vec3(1.0, 0.0, 0.0);
+            case SOUTH -> new Vec3(0.0, 0.0, 1.0);
+            case WEST -> new Vec3(-1.0, 0.0, 0.0);
+            default -> throw new IllegalArgumentException("not horizontal: " + facing);
+        };
+    }
+
     /** Point at lateral {@code u}, vertical offset {@code v} from centre, signed plane distance {@code d}. */
     private static Vec3 framePoint(BlockPos centerRel, Direction facing, double u, double v, double d) {
-        double rightX = 0.0, rightZ = 0.0, normalX = 0.0, normalZ = 0.0;
-        switch (facing) {
-            case NORTH -> { rightX = 1.0; normalZ = -1.0; }
-            case EAST -> { rightZ = 1.0; normalX = 1.0; }
-            case SOUTH -> { rightX = -1.0; normalZ = 1.0; }
-            case WEST -> { rightZ = -1.0; normalX = -1.0; }
-            default -> throw new IllegalArgumentException("not horizontal: " + facing);
-        }
+        Vec3 right = rightOf(facing);
+        Vec3 normal = normalOf(facing);
         return new Vec3(
-                centerRel.getX() + 0.5 + rightX * u + normalX * d,
+                centerRel.getX() + 0.5 + right.x * u + normal.x * d,
                 centerRel.getY() + 0.5 + v,
-                centerRel.getZ() + 0.5 + rightZ * u + normalZ * d);
+                centerRel.getZ() + 0.5 + right.z * u + normal.z * d);
     }
 
     /** Feet position 2 blocks in front of the plane, centred (feet at centre-block Y, v=-0.5). */

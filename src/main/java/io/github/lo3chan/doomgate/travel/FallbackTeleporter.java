@@ -8,6 +8,7 @@ import io.github.lo3chan.doomgate.network.BridgeMode;
 import io.github.lo3chan.doomgate.network.DoomgateSavedData;
 import io.github.lo3chan.doomgate.network.DoomgateSavedData.ConnectionRecord;
 import io.github.lo3chan.doomgate.network.DoomgateSavedData.GateRecord;
+import io.github.lo3chan.doomgate.stargate.IpPairRegistry;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -43,12 +44,32 @@ import org.slf4j.Logger;
  * core into Minecraft entities (SPEC §9, REVIEW-travel §4 obligations 1-12).
  *
  * <p><b>Activation (single authority, SPEC §9):</b> a connection is transported
- * here only when its persisted record and both master BEs agree on
- * {@link BridgeMode#FALLBACK}, both BEs are formed+OPEN under the same
+ * here only when its persisted record and both master BEs agree on its bridge
+ * mode ({@link BridgeMode#FALLBACK}, or {@code IP} under the pair-less
+ * fail-safe cover below), both BEs are formed+OPEN under the same
  * connection id, and the post-load {@code fallbackTeleportEnabled} server
  * config is on. Config values are read with the same try/catch pattern as
  * {@code GateBlockEntity} (never during construction; on the server thread
- * each tick). {@code IP} connections are ignored entirely — Wave 7 owns them.
+ * each tick). {@code IP} connections with a live portal pair are ignored
+ * entirely — Wave 7 owns them.
+ *
+ * <p><b>Fail-safe cover for pair-less IP connections (FIX-4,
+ * REVIEW-ipbridge §5 HIGH):</b> an {@code IP} connection with <i>no</i> active
+ * pair in {@link IpPairRegistry} (shim resolve failure, pair creation throwing
+ * every tick, or the bridge disabled mid-run) would otherwise be a
+ * walk-through hole: the gate renders OPEN but nothing transports. Such a
+ * connection therefore becomes fallback-eligible here once both gates have
+ * been observed OPEN without a pair for {@link #IP_FAILSAFE_GRACE_TICKS}
+ * (20t — long enough not to fight a pair being created in the same tick
+ * window as OPEN, short enough to close the hole promptly). Eligibility is
+ * re-checked per tick (registry lookup in the caller loop) and again per
+ * direction before scanning, so a pair created after the grace window wins
+ * immediately from the next tick. If the shim never resolves, the registry
+ * stays empty and fallback covers the connection permanently. <b>Residual
+ * race (accepted):</b> an entity exactly at the plane during the single tick
+ * a late pair is created could in principle be acted on by both transports
+ * (IP checks during entity movement, fallback on Post tick); the 20t grace
+ * plus per-tick recheck shrink the overlap to that creation tick only.
  *
  * <p><b>Tick model:</b> driven by {@link TravelServerTicker} on
  * {@code ServerTickEvent.Post}, i.e. after entity ticks, so the segment
@@ -227,6 +248,16 @@ public final class FallbackTeleporter {
     /** 20 ticks, SPEC §9.3. */
     static final long COOLDOWN_TICKS = TravelCooldowns.DEFAULT_COOLDOWN_TICKS;
 
+    /**
+     * Fail-safe grace (ticks) for pair-less {@code IP} connections: fallback
+     * cover starts only after both gates have been observed formed+OPEN with
+     * no active pair in {@link IpPairRegistry} for this long (FIX-4). 20t
+     * (1s) covers the same-tick pair-creation window without leaving the
+     * walk-through hole open for long; if no pair ever appears the cover is
+     * simply permanent from then on.
+     */
+    static final long IP_FAILSAFE_GRACE_TICKS = 20L;
+
     /** Influence half-extent: aperture radius 3.5 + 1 block margin (§9.1), all axes. */
     private static final double INFLUENCE_HALF_EXTENT = 4.5;
 
@@ -270,6 +301,13 @@ public final class FallbackTeleporter {
     private final Map<String, Long> lastInfoLogTick = new HashMap<>();
     /** Throttles per-player action-bar gate-offline feedback (20t per player). */
     private final Map<UUID, Long> lastPlayerFeedbackTick = new HashMap<>();
+    /**
+     * Fail-safe grace clock: connection id -> canonical (overworld) game time
+     * when the pair-less OPEN state was first observed by this teleporter.
+     * Entry exists only while an {@code IP} connection has no active pair;
+     * pruned to live connections each tick.
+     */
+    private final Map<UUID, Long> ipPairAbsentSince = new HashMap<>();
 
     // ------------------------------------------------------------------
     // Entry point (called from TravelServerTicker on ServerTickEvent.Post)
@@ -301,15 +339,30 @@ public final class FallbackTeleporter {
         List<ConnectionRecord> connections = new ArrayList<>(data.connections());
         if (connections.isEmpty()) {
             prevByEntity.clear();
+            ipPairAbsentSince.clear();
             return;
         }
 
         Set<UUID> processedRootsThisTick = new HashSet<>();
         Set<UUID> seenRootsThisTick = new HashSet<>();
+        Set<UUID> currentConnIds = new HashSet<>();
 
         for (ConnectionRecord connection : connections) {
-            if (connection.bridgeMode() != BridgeMode.FALLBACK) {
-                continue; // IP connections are Wave 7's, never fallback-transported (§9 single authority)
+            currentConnIds.add(connection.connId());
+            if (connection.bridgeMode() == BridgeMode.IP) {
+                // Fail-safe eligibility is re-checked EVERY tick before any
+                // scan (FIX-4): a live pair owns this connection (Wave 7,
+                // §9 single authority); a pair-less IP connection is a
+                // cover candidate, with the 20t OPEN grace enforced per
+                // direction in processDirection.
+                if (IpPairRegistry.isActive(connection.connId())) {
+                    ipPairAbsentSince.remove(connection.connId());
+                    continue;
+                }
+            } else if (connection.bridgeMode() != BridgeMode.FALLBACK) {
+                continue;
+            } else {
+                ipPairAbsentSince.remove(connection.connId());
             }
             Optional<GateRecord> srcRecord = data.findGateById(connection.srcGateId());
             Optional<GateRecord> dstRecord = data.findGateById(connection.dstGateId());
@@ -319,10 +372,12 @@ public final class FallbackTeleporter {
             // Both directions of the same connection in this tick; the
             // per-tick dedupe set makes double-processing impossible.
             processDirection(server, data, connection, srcRecord.get(), dstRecord.get(),
-                    processedRootsThisTick, seenRootsThisTick);
+                    canonicalNow, processedRootsThisTick, seenRootsThisTick);
             processDirection(server, data, connection, dstRecord.get(), srcRecord.get(),
-                    processedRootsThisTick, seenRootsThisTick);
+                    canonicalNow, processedRootsThisTick, seenRootsThisTick);
         }
+        // Bound the grace clock: forget connections that no longer exist.
+        ipPairAbsentSince.keySet().retainAll(currentConnIds);
 
         // Bound growth: forget entities that left every scanned influence
         // (teleported entities were added to seenRoots when re-seeded at dst).
@@ -339,6 +394,7 @@ public final class FallbackTeleporter {
             ConnectionRecord connection,
             GateRecord srcRecord,
             GateRecord dstRecord,
+            long canonicalNow,
             Set<UUID> processedRootsThisTick,
             Set<UUID> seenRootsThisTick) {
 
@@ -352,20 +408,46 @@ public final class FallbackTeleporter {
                     + srcRecord.canonicalAddress() + " dst=" + dstRecord.canonicalAddress());
             return;
         }
+        // Per-direction pair recheck (FIX-4, belt-and-braces on top of the
+        // caller-loop check): a pair registered since the loop test owns this
+        // connection from here on; drop any grace clock so a later teardown
+        // and re-cover re-arms the full grace window.
+        boolean ipFailSafeCover = connection.bridgeMode() == BridgeMode.IP
+                && !IpPairRegistry.isActive(connection.connId());
+        if (connection.bridgeMode() == BridgeMode.IP && !ipFailSafeCover) {
+            ipPairAbsentSince.remove(connection.connId());
+            return; // live IP pair transports this connection (§9 single authority)
+        }
         // Destination validation (§9.1): peer formed + OPEN, same connection,
-        // FALLBACK on both BEs (record mode was checked by the caller).
+        // and each BE's mode agreeing with the record mode (FALLBACK records
+        // require FALLBACK BEs as before; IP fail-safe cover requires IP BEs).
         if (!src.be().isFormed() || !src.be().isOpen()
                 || !dst.be().isFormed() || !dst.be().isOpen()
                 || !connection.connId().equals(src.be().getConnectionId())
                 || !connection.connId().equals(dst.be().getConnectionId())
-                || src.be().getBridgeMode() != BridgeMode.FALLBACK
-                || dst.be().getBridgeMode() != BridgeMode.FALLBACK) {
+                || src.be().getBridgeMode() != connection.bridgeMode()
+                || dst.be().getBridgeMode() != connection.bridgeMode()) {
             String key = "endpoint-not-open-" + connection.connId();
-            infoReject(server, key, "conn=" + connection.connId() + " endpoint-not-open-fallback src="
+            infoReject(server, key, "conn=" + connection.connId() + " endpoint-not-open src="
                     + srcRecord.canonicalAddress() + " dst=" + dstRecord.canonicalAddress());
-            debugReject(server, "conn=" + connection.connId() + " endpoint-not-open-fallback src="
+            debugReject(server, "conn=" + connection.connId() + " endpoint-not-open src="
                     + srcRecord.canonicalAddress() + " dst=" + dstRecord.canonicalAddress());
             return;
+        }
+        if (ipFailSafeCover) {
+            // Grace clock starts at the first pair-less OPEN observation
+            // (both directions share it via the connection id). Before the
+            // window elapses we must not fight a pair being created in the
+            // same tick window as OPEN.
+            long since = ipPairAbsentSince.computeIfAbsent(connection.connId(), k -> canonicalNow);
+            if (canonicalNow - since < IP_FAILSAFE_GRACE_TICKS) {
+                return;
+            }
+            debugReject(server, "conn=" + connection.connId()
+                    + " IP fail-safe cover active (no pair in IpPairRegistry for >= "
+                    + IP_FAILSAFE_GRACE_TICKS + "t OPEN)");
+        } else {
+            ipPairAbsentSince.remove(connection.connId());
         }
 
         ServerLevel srcLevel = src.level();

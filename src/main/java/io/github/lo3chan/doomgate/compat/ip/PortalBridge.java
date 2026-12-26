@@ -8,6 +8,7 @@ import io.github.lo3chan.doomgate.network.DoomgateSavedData;
 import io.github.lo3chan.doomgate.network.DoomgateSavedData.ConnectionRecord;
 import io.github.lo3chan.doomgate.network.DoomgateSavedData.GateRecord;
 import io.github.lo3chan.doomgate.stargate.GateState;
+import io.github.lo3chan.doomgate.stargate.IpPairRegistry;
 import io.github.lo3chan.doomgate.travel.Facing4;
 import io.github.lo3chan.doomgate.travel.FrameRotation;
 import java.util.ArrayList;
@@ -102,11 +103,17 @@ import qouteall.q_misc_util.my_util.DQuaternion;
  * <p><b>Teardown funnel:</b> {@link #teardown(UUID, MinecraftServer)} is the single
  * removal path (connection gone / either BE not OPEN / record no longer IP): both
  * global portals removed from their levels (fresh level resolution, null-guarded),
- * the retained chunk-loader instance removed by reference, map entry cleared first
+ * the retained chunk-loader instance removed by reference (first, so a level
+ * lookup throw cannot skip it — REVIEW-ipbridge §4b), map entry cleared first
  * so teardown is idempotent. The per-connection state is removed from the map
  * <i>before</i> any IP call, so a throwing removal cannot resurrect or double-free
- * it. Sable/DH handling: none in IP mode — fallback transport already skips IP
- * records, and the IP×Sable bridge jar owns ship interaction (SERVER-COMPAT §6).
+ * it. Pair liveness is mirrored into the core {@link IpPairRegistry} (register on
+ * successful creation, unregister here on every path): that signal lets the
+ * fallback teleporter cover an IP connection whose pair never (or no longer)
+ * exists instead of leaving an OPEN walk-through hole (FIX-4 fail-safe,
+ * REVIEW-ipbridge §5). Sable/DH handling: none in IP mode — fallback transport
+ * skips IP records with a live pair, and the IP×Sable bridge jar owns ship
+ * interaction (SERVER-COMPAT §6).
  *
  * <p><b>Startup reconciliation:</b> {@link #onServerStarted} (a) drops any stale
  * in-memory pairs from a previous server in this JVM, (b) closes loaded gate BEs
@@ -409,17 +416,25 @@ public final class PortalBridge {
             // instance must be kept because removal matches by reference (spike §7).
             loader = new ChunkLoader(new DimensionalChunkPos(dstLevel.dimension(),
                     new ChunkPos(BlockPos.containing(dstCenter))), CHUNK_LOADER_RADIUS);
-            PortalAPI.addGlobalChunkLoader(server, loader);
+            // Flag BEFORE the call (REVIEW-ipbridge §4b LOW): IP adds the loader to
+            // its static list first and resolves/marks chunks afterwards, so a throw
+            // from addGlobalChunkLoader can still have registered the loader —
+            // rollback must attempt removal whenever loader != null.
             loaderAdded = true;
+            PortalAPI.addGlobalChunkLoader(server, loader);
 
             PAIRS.put(connectionId, new PairHandle(connectionId,
                     srcLevel.dimension(), dstLevel.dimension(), srcLevel, dstLevel, a, b, loader));
+            // Fail-safe signal (FIX-4): from here on the core fallback teleporter
+            // treats this connection as IP-transported (no fallback cover).
+            IpPairRegistry.register(connectionId);
             LOGGER.debug("Doomgate IP portal pair created for connection {} ({} -> {}, loader radius {})",
                     connectionId, srcLevel.dimension().location(), dstLevel.dimension().location(),
                     CHUNK_LOADER_RADIUS);
         } catch (RuntimeException e) {
             // Creation is all-or-nothing: unwind whatever already registered so a
             // half-pair (the one-way flaw) can never survive a failed open.
+            IpPairRegistry.unregister(connectionId); // never leave a stale active mark (FIX-4)
             if (loaderAdded && loader != null) {
                 removeLoaderQuietly(server, loader, connectionId);
             }
@@ -448,13 +463,23 @@ public final class PortalBridge {
         Objects.requireNonNull(connectionId, "connectionId");
         Objects.requireNonNull(server, "server");
         PairHandle pair = PAIRS.remove(connectionId); // clear first: double-teardown safe
+        // Fail-safe signal (FIX-4): no live pair from this moment on, whatever
+        // happens below — the fallback teleporter may cover this connection.
+        IpPairRegistry.unregister(connectionId);
         if (pair == null) {
             return false;
         }
-        removePortalQuietly(server, pair.dstDim, pair.dstLevel, pair.dstPortal, connectionId, "dst");
-        removePortalQuietly(server, pair.srcDim, pair.srcLevel, pair.srcPortal, connectionId, "src");
-        if (pair.dstLoader != null) {
-            removeLoaderQuietly(server, pair.dstLoader, connectionId);
+        try {
+            // Loader removal FIRST (REVIEW-ipbridge §4b LOW): it is by-reference
+            // and needs no level resolution, so a throw from server.getLevel /
+            // portal removal can no longer skip it and leak entity-ticking tickets.
+            if (pair.dstLoader != null) {
+                removeLoaderQuietly(server, pair.dstLoader, connectionId);
+            }
+            removePortalQuietly(server, pair.dstDim, pair.dstLevel, pair.dstPortal, connectionId, "dst");
+            removePortalQuietly(server, pair.srcDim, pair.srcLevel, pair.srcPortal, connectionId, "src");
+        } finally {
+            IpPairRegistry.unregister(connectionId); // belt-and-braces on every exit path
         }
         return true;
     }
@@ -476,17 +501,19 @@ public final class PortalBridge {
         }
         // Guard level null/removed: re-resolve against the live server first, and
         // only fall back to the stored level when the dimension lookup yields null
-        // on a server that still owns that exact level instance.
-        ServerLevel level = server.getLevel(dimension);
-        if (level == null) {
-            level = storedLevel;
-        }
-        if (level == null) {
-            LOGGER.debug("Doomgate IP teardown skipped {} portal for connection {}: level {} unavailable",
-                    side, connectionId, dimension.location());
-            return;
-        }
+        // on a server that still owns that exact level instance. The lookup itself
+        // is inside the try (REVIEW-ipbridge §4b LOW): a throw from
+        // server.getLevel must not escape and skip the caller's remaining cleanup.
         try {
+            ServerLevel level = server.getLevel(dimension);
+            if (level == null) {
+                level = storedLevel;
+            }
+            if (level == null) {
+                LOGGER.debug("Doomgate IP teardown skipped {} portal for connection {}: level {} unavailable",
+                        side, connectionId, dimension.location());
+                return;
+            }
             PortalAPI.removeGlobalPortal(level, portal);
         } catch (RuntimeException e) {
             LOGGER.warn("Doomgate IP teardown failed to remove {} portal for connection {}: {}",
@@ -577,6 +604,7 @@ public final class PortalBridge {
                         PAIRS.size());
             }
             PAIRS.clear();
+            IpPairRegistry.clear(); // stale marks belong to the previous server (FIX-4)
             activeServer = server;
         }
     }

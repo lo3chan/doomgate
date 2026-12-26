@@ -30,9 +30,14 @@ import org.slf4j.Logger;
  * lazily resolve the bridge class (once, cached) and invoke its static hooks:
  * {@code tick(ServerTickEvent.Post)} on each server tick post-phase and
  * {@code onServerStarted(ServerStartedEvent)} at startup. If resolution or the
- * signature lookup fails (bridge absent / mismatched build), the shim logs one debug
- * line and becomes a permanent no-op — it never retries and never throws into the
- * tick loop. Bridge-side failures are likewise contained here.
+ * signature lookup fails (bridge absent / mismatched build), the shim logs one
+ * WARN line (IP was detected loaded + enabled, so drift must be visible —
+ * FIX-4, REVIEW-ipbridge §5) and becomes a permanent no-op — it never retries
+ * and never throws into the tick loop. The resulting no-pair IP connections
+ * are covered by the fallback teleporter via
+ * {@code stargate.IpPairRegistry} (which simply stays empty), so a shim
+ * failure is a loud degradation to fallback transport, not a hole.
+ * Bridge-side failures are likewise contained here.
  */
 @EventBusSubscriber(modid = DoomgateMod.MODID, bus = EventBusSubscriber.Bus.GAME)
 public final class IPTickShim {
@@ -136,7 +141,7 @@ public final class IPTickShim {
     /**
      * One-time lazy resolution of the bridge class and both hooks. Runs only after
      * the guard has passed at least once. Any failure leaves both handles null
-     * forever (permanent no-op) after a single debug line.
+     * forever (permanent no-op) after a single WARN line.
      */
     private static void ensureResolved() {
         if (resolveAttempted) {
@@ -157,7 +162,8 @@ public final class IPTickShim {
                 LOGGER.debug("Doomgate IP bridge shim resolved {} hooks", BRIDGE_CLASS_NAME);
             } catch (ReflectiveOperationException | LinkageError e) {
                 // Expected-absence signals (class/method missing, linkage surprise):
-                // log once at debug and stay a permanent no-op. Other Errors propagate.
+                // log once at WARN (IP detected + enabled, so drift must be visible)
+                // and stay a permanent no-op. Other Errors propagate.
                 tickHandle = null;
                 serverStartedHandle = null;
                 logUnavailableOnce(e);
@@ -168,8 +174,8 @@ public final class IPTickShim {
     private static void logUnavailableOnce(Throwable cause) {
         if (!unavailableLogged) {
             unavailableLogged = true;
-            LOGGER.debug("Doomgate IP bridge unavailable via shim (reflective resolve failed); bridge is a permanent no-op",
-                    cause);
+            LOGGER.warn("Doomgate IP bridge unavailable via shim (reflective resolve failed); bridge is a permanent no-op"
+                    + " — IP-mode connections will be fallback-transported (IpPairRegistry stays empty)", cause);
         }
     }
 
