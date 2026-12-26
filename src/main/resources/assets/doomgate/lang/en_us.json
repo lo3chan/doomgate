@@ -35,5 +35,6 @@
   "gui.doomgate.dialer.button.clear": "Clear",
   "gui.doomgate.dialer.button.close": "Close Wormhole",
   "gui.doomgate.dialer.button.known": "Known Thresholds",
-  "gui.doomgate.dialer.button.extend": "Extend +60s"
+  "gui.doomgate.dialer.button.extend": "Extend +60s",
+  "message.doomgate.gate_offline": "That gate is offline."
 }

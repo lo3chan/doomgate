@@ -19,6 +19,7 @@ import java.util.Set;
 import java.util.UUID;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -27,6 +28,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
@@ -55,11 +57,51 @@ import org.slf4j.Logger;
  * {@code UUID -> (frameKey, pos)} table for the root vehicle of every scanned
  * entity. First sight in a frame seeds only (no crossing is inferred); a
  * stale entry from another gate never false-crosses; entries for entities
- * that leave every influence AABB are pruned at the end of the tick, which
+ * that leave every scanned volume are pruned at the end of the tick, which
  * bounds the map by the currently-scanned population. After a successful
  * teleport the entry is re-seeded immediately in the destination frame at
  * the (possibly anti-suffocation-adjusted) exit point, so a traveller can
  * never instantly re-cross back on a stale source-frame segment.
+ *
+ * <p><b>Fast-crossing prefilter (REVIEW-teleporter obligation #6):</b> the
+ * per-tick entity query uses the true influence box (±4.5) <i>expanded
+ * along the gate normal only</i> by {@link #MAX_STEP} (64 blocks), so an
+ * entity moving up to 64 blocks/tick through the plane (core-tested at 50)
+ * is observed on the tick it was seeded. Before {@link CrossingMath} runs,
+ * the segment {@code prev -> curr} must additionally intersect the TRUE
+ * unexpanded influence volume (slab test) — that intersection is the
+ * perf guard keeping the sweep off entities that merely pass through the
+ * long thin scan box beside the ring. Entities moving faster than
+ * {@link #MAX_STEP} between ticks may tunnel undetected (documented
+ * limit; see the constant). Perf note: per OPEN FALLBACK direction per
+ * tick the scan box is 9 × 9 × 137 blocks (normal-facing gates), i.e.
+ * entity-chunk lookups over ~9 chunks; cost scales with live entities in
+ * those chunks, not with box volume directly.
+ *
+ * <p><b>External-teleport invalidation (REVIEW-teleporter §4 MAJOR):</b>
+ * an entity seeded on one side of the plane and moved to the other side
+ * by other means within one tick (ender pearl, {@code /tp}, waystone
+ * warp) must NOT false-cross. Evidence from the 1.21.1 sources jar
+ * ({@code Entity.java}): {@code moveTo(...)} → {@code setOldPosAndRot()}
+ * and {@code absMoveTo(...)} pin {@code xo/yo/zo} (and {@code xOld/...})
+ * to the DESTINATION, while normal movement ({@code move()} → {@code
+ * setPos} → {@code setPosRaw}) never touches {@code xo/yo/zo}, and
+ * {@code setPos} alone doesn't either. So {@code xo ≈ curr} with
+ * {@code xo ≉ prev} identifies a moveTo-family write as the last position
+ * write of the tick. Two exclusions where vanilla pins {@code xo} every
+ * tick regardless: {@code ServerPlayer} roots and roots carrying a player
+ * passenger (the connection tick {@code absMoveTo(firstGood...)} /
+ * vehicle {@code absMoveTo} — {@code ServerGamePacketListenerImpl}), and
+ * {@code ItemEntity}/{@code ExperienceOrb} whose tick pins
+ * {@code xo = getX()} at tick start (indistinguishable from a pin).
+ * Complement for those and for {@code setPos}-based teleports: a
+ * displacement {@code |curr − prev| > MAX_STEP} is never trusted as a
+ * one-tick segment (re-seed instead). Residuals, documented: short
+ * ({@code ≤ MAX_STEP}) player teleports across the plane and
+ * {@code setPos}-based mod teleports can still false-cross; a teleport
+ * to the seeded position itself is harmless ({@code xo == prev}, and
+ * {@code d0 == d1} never crosses); a pearl landing inside the influence
+ * then walking across crosses legitimately (seeded at the landing spot).
  *
  * <p><b>Crossing:</b> strict {@link CrossingMath} segment test only — the
  * removed SPEC {@code |d1| < 0.05} in-plane clause is deliberately NOT
@@ -79,11 +121,32 @@ import org.slf4j.Logger;
  *       ({@link Entity#getRootVehicle()}); passengers are skipped as
  *       independent crossers and carried by vanilla
  *       {@code teleportPassengers()}. Same-dimension vehicle+passenger
- *       travel therefore works positionally; passenger camera yaw is not
- *       rotated (deferred, REVIEW obligation #11) and cross-dimension
- *       vehicle travel drops passengers — vanilla
- *       {@code Entity.teleportTo} unrides in the cross-dimension branch —
- *       which is likewise deferred/documented.</li>
+ *       travel therefore works positionally. <b>Passenger camera
+ *       (obligation #11, limitation):</b> passenger yaw/head rotations —
+ *       notably a player passenger's camera — are NOT rotated by the
+ *       frame transform; the rider keeps its pre-crossing yaw until its
+ *       next movement packet / vehicle resync corrects it (one-tick view
+ *       snap possible; manual-test item, do not half-fix by rotating
+ *       passengers here — vanilla {@code teleportPassengers} re-seats them
+ *       via {@code positionRider} after the root move). Cross-dimension
+ *       vehicle travel drops passengers — vanilla {@code Entity.teleportTo}
+ *       unrides in the cross-dimension branch (and {@code ServerPlayer}
+ *       calls {@code stopRiding}) — likewise deferred/documented.</li>
+ *   <li><b>Wide entities / point crossing (obligation #7, SPEC §9.1
+ *       point model):</b> crossing is tested on the root's position POINT
+ *       (feet centre), not its AABB. An entity wider than 1 block (iron
+ *       golem 1.4, ravager 1.95) therefore triggers only when its CENTRE
+ *       crosses the plane within the 3.25 travel radius: partial-body
+ *       overlap (e.g. a golem whose leading edge is 0.2 past the plane
+ *       while its centre is still in front) does not trigger early, and
+ *       body parts can visually clip ring blocks near the aperture edge
+ *       — by design per §9.1, asserted as-is by
+ *       {@code fallbackWideEntityCentreCrossing}. No leading-edge sweep:
+ *       offsetting the crossing point along the normal would corrupt the
+ *       §9.3 exit lateral/offset math. The exit anti-suffocation test
+ *       DOES use the full root AABB, so a wide entity whose exit is
+ *       genuinely blocked is rejected (no teleport) rather than clipped
+ *       into the destination ring.</li>
  *   <li>Players: {@code ServerPlayer.teleportTo(ServerLevel, x, y, z,
  *       newYaw, oldPitch)}; generic entities:
  *       {@code Entity.teleportTo(ServerLevel, x, y, z, Set.of(), newYaw,
@@ -127,8 +190,11 @@ import org.slf4j.Logger;
  * root entity that {@link SableGuard} reports sable-associated (contained
  * in a sub-level plot — position is plot coordinates — or tracking a ship)
  * is skipped: no teleport, no damage, prev-position refreshed in the
- * source frame, debug-throttled log. The guard is reflective-only and a
- * no-op when sable is absent, and it applies to players too (the §9.3
+ * source frame, debug-throttled log. The guard is reflective-only: a
+ * no-op ONLY when sable is absent, and fail-CLOSED (treats every entity
+ * as contained, skipping transport) when sable is present but its
+ * reflective API drifted — see {@link SableGuard} (REVIEW-teleporter §3).
+ * It applies to players too (the §9.3
  * player overload is not sable-wrapped). Consequently the
  * velocity-transform question for ship-standing entities never arises in
  * fallback mode (SERVER-COMPAT §6b-5).
@@ -140,6 +206,19 @@ import org.slf4j.Logger;
  * While cooling, prev-position is still refreshed in the current frame so
  * post-cooldown segments are never stale. Server-thread only; one instance
  * per {@link MinecraftServer} (owned by {@link TravelServerTicker}).
+ *
+ * <p><b>Destination load + reject feedback (obligations #9/#12):</b>
+ * endpoint resolution force-loads the master chunk synchronously
+ * ({@code Level.getChunkAt}, one chunk on the server thread — cheap map
+ * hit once loaded) before rejecting, so a just-unloaded destination gate
+ * reconnects instead of silently refusing. Rejections are logged at INFO
+ * throttled per key (200t) plus the existing debug-throttled detail, and
+ * a {@code ServerPlayer} root whose crossing is refused at the exit
+ * (blocked/teleport-failed) gets a throttled (20t) action-bar
+ * {@code message.doomgate.gate_offline} ("That gate is offline.").
+ * Direction-level endpoint failures (peer closed/unresolvable) are
+ * logged but produce no per-player message — no crossing was detected,
+ * so there is no specific player to notify (documented residual).
  */
 public final class FallbackTeleporter {
 
@@ -150,6 +229,21 @@ public final class FallbackTeleporter {
 
     /** Influence half-extent: aperture radius 3.5 + 1 block margin (§9.1), all axes. */
     private static final double INFLUENCE_HALF_EXTENT = 4.5;
+
+    /**
+     * Fast-crossing prefilter bound (blocks/tick): the per-tick scan box is
+     * expanded along the gate normal by this much, prev-positions are
+     * maintained inside the expanded zone, and segments longer than this
+     * are distrusted (re-seeded, see external-move invalidation). 64
+     * covers the pure core's 50 blocks/tick swept case with headroom —
+     * vanilla elytra/projectile speeds are far below it; only modded or
+     * hacked velocities exceed it, and those may tunnel undetected
+     * (documented limit). Cost is linear in this value along one axis.
+     */
+    private static final double MAX_STEP = 64.0;
+
+    /** Squared-distance epsilon for the {@code xo ≈ curr} pin test (moveTo copies doubles exactly). */
+    private static final double XO_EPSILON_SQ = 1.0e-8;
 
     /** Anti-suffocation step along exitDir, 0.5-block increments up to 3 blocks (§9.3). */
     private static final double ANTI_SUFF_STEP = 0.5;
@@ -172,6 +266,10 @@ public final class FallbackTeleporter {
     private final Map<UUID, PrevEntry> prevByEntity = new HashMap<>();
     /** Throttles repeated reject/offline debug logs (obligation #12). */
     private final Map<String, Long> lastRejectLogTick = new HashMap<>();
+    /** Throttles INFO reject logs to once per 200 ticks per key (obligations #9/#12). */
+    private final Map<String, Long> lastInfoLogTick = new HashMap<>();
+    /** Throttles per-player action-bar gate-offline feedback (20t per player). */
+    private final Map<UUID, Long> lastPlayerFeedbackTick = new HashMap<>();
 
     // ------------------------------------------------------------------
     // Entry point (called from TravelServerTicker on ServerTickEvent.Post)
@@ -247,6 +345,9 @@ public final class FallbackTeleporter {
         Endpoint src = resolveEndpoint(server, srcRecord);
         Endpoint dst = resolveEndpoint(server, dstRecord);
         if (src == null || dst == null) {
+            String key = "endpoint-unresolvable-" + connection.connId();
+            infoReject(server, key, "conn=" + connection.connId() + " endpoint-unresolvable src="
+                    + srcRecord.canonicalAddress() + " dst=" + dstRecord.canonicalAddress());
             debugReject(server, "conn=" + connection.connId() + " endpoint-unresolvable src="
                     + srcRecord.canonicalAddress() + " dst=" + dstRecord.canonicalAddress());
             return;
@@ -259,6 +360,9 @@ public final class FallbackTeleporter {
                 || !connection.connId().equals(dst.be().getConnectionId())
                 || src.be().getBridgeMode() != BridgeMode.FALLBACK
                 || dst.be().getBridgeMode() != BridgeMode.FALLBACK) {
+            String key = "endpoint-not-open-" + connection.connId();
+            infoReject(server, key, "conn=" + connection.connId() + " endpoint-not-open-fallback src="
+                    + srcRecord.canonicalAddress() + " dst=" + dstRecord.canonicalAddress());
             debugReject(server, "conn=" + connection.connId() + " endpoint-not-open-fallback src="
                     + srcRecord.canonicalAddress() + " dst=" + dstRecord.canonicalAddress());
             return;
@@ -266,9 +370,13 @@ public final class FallbackTeleporter {
 
         ServerLevel srcLevel = src.level();
         long gameTime = srcLevel.getGameTime();
-        AABB influence = influenceAabb(src.frame());
+        // Fast-crossing prefilter (#6): scan the true influence box expanded
+        // along the normal by MAX_STEP so entities moving up to 64 b/t are
+        // observed/seeded; the TRUE box gates the sweep via segment test.
+        AABB scanBox = influenceAabb(src.frame(), INFLUENCE_HALF_EXTENT + MAX_STEP);
+        AABB trueInfluence = influenceAabb(src.frame(), INFLUENCE_HALF_EXTENT);
 
-        List<Entity> candidates = srcLevel.getEntitiesOfClass(Entity.class, influence, entity ->
+        List<Entity> candidates = srcLevel.getEntitiesOfClass(Entity.class, scanBox, entity ->
                 entity.isAlive() && !entity.isRemoved()
                         && !(entity instanceof ArmorStand)
                         && !(entity instanceof Player player && player.isSpectator()));
@@ -276,7 +384,7 @@ public final class FallbackTeleporter {
         for (Entity entity : candidates) {
             try {
                 processEntity(server, data, src, dst, entity, gameTime,
-                        processedRootsThisTick, seenRootsThisTick);
+                        processedRootsThisTick, seenRootsThisTick, trueInfluence);
             } catch (IllegalArgumentException e) {
                 // Non-finite positions/velocities are guarded before sweep;
                 // anything else IllegalArgument is a per-entity data problem.
@@ -296,7 +404,8 @@ public final class FallbackTeleporter {
             Entity entity,
             long gameTime,
             Set<UUID> processedRootsThisTick,
-            Set<UUID> seenRootsThisTick) {
+            Set<UUID> seenRootsThisTick,
+            AABB trueInfluence) {
 
         if (entity.isPassenger()) {
             return; // root vehicle is the (only) crosser; vanilla carries passengers
@@ -341,6 +450,24 @@ public final class FallbackTeleporter {
             return;
         }
 
+        // External-teleport invalidation (REVIEW-teleporter §4): if the
+        // entity was repositioned by other means this tick (xo pinned to
+        // curr by a moveTo-family write, or an implausibly long one-tick
+        // displacement), prev->curr is not a walked segment — re-seed.
+        if (wasExternallyMoved(root, prev.pos(), currPos)) {
+            prevByEntity.put(rootId, new PrevEntry(src.key(), currPos));
+            debugReject(server, "external-move-reseed entity=" + rootId + " gate=" + src.key().gateId());
+            return;
+        }
+
+        // Fast-crossing perf prefilter (#6): only segments entering the
+        // TRUE influence volume can produce a crossing (the crossing point
+        // lies inside ±4.5); skip the sweep for passers-by in the scan box.
+        if (!segmentIntersectsAabb(prev.pos(), currPos, trueInfluence)) {
+            prevByEntity.put(rootId, new PrevEntry(src.key(), currPos));
+            return;
+        }
+
         Optional<CrossingMath.CrossingResult> crossedOpt;
         try {
             crossedOpt = CrossingMath.sweep(src.frame(), dst.frame(), prev.pos(), currPos, velocity);
@@ -364,8 +491,12 @@ public final class FallbackTeleporter {
             // plane, so this segment cannot re-fire; a genuine re-crossing
             // retries cleanly).
             prevByEntity.put(rootId, new PrevEntry(src.key(), currPos));
+            infoReject(server, "exit-blocked-" + rootId + "-" + dst.key().gateId(),
+                    "exit-blocked entity=" + rootId + " gate=" + src.key().gateId()
+                            + " dst=" + dst.key().gateId());
             debugReject(server, "exit-blocked entity=" + rootId + " gate=" + src.key().gateId()
                     + " dst=" + dst.key().gateId());
+            notifyGateOffline(root, gameTime);
             return;
         }
 
@@ -377,7 +508,10 @@ public final class FallbackTeleporter {
         boolean teleported = executeTeleport(dst.level(), root, adjustedExit, exitVelocity, newYaw, oldPitch);
         if (!teleported) {
             prevByEntity.put(rootId, new PrevEntry(src.key(), currPos));
+            infoReject(server, "teleport-failed-" + rootId + "-" + dst.key().gateId(),
+                    "teleport-failed entity=" + rootId + " dst=" + dst.key().gateId());
             debugReject(server, "teleport-failed entity=" + rootId + " dst=" + dst.key().gateId());
+            notifyGateOffline(root, gameTime);
             return;
         }
 
@@ -432,6 +566,7 @@ public final class FallbackTeleporter {
         if (effective instanceof LivingEntity living) {
             living.yBodyRot = newYaw;
             living.yBodyRotO = newYaw;
+            living.yHeadRotO = newYaw; // obligation #1 NIT: pin head-old too (no spin)
         }
 
         if (itemAgeBefore != null && effective instanceof ItemEntity itemAfter) {
@@ -505,7 +640,15 @@ public final class FallbackTeleporter {
         }
         BlockPos master = GateDetector.masterPos(record.centerBlock());
         if (!level.isLoaded(master)) {
-            return null;
+            // §9.1 destination force-load (#9): synchronously load the one
+            // master chunk on the server thread (map hit once loaded;
+            // generates if the chunk never existed — BE check below still
+            // rejects then). World coords only, never plot/projected coords.
+            try {
+                level.getChunkAt(master);
+            } catch (RuntimeException ignored) {
+                // fall through to the BE check / reject below
+            }
         }
         if (!(level.getBlockEntity(master) instanceof GateBlockEntity be)) {
             return null;
@@ -534,10 +677,20 @@ public final class FallbackTeleporter {
 
     /** §9.1 influence AABB: center ±4.5 along right, up and normal (aperture 3.5 + 1 margin). */
     private static AABB influenceAabb(GateFrame frame) {
+        return influenceAabb(frame, INFLUENCE_HALF_EXTENT);
+    }
+
+    /**
+     * Influence-style AABB with {@code center ± INFLUENCE_HALF_EXTENT} along
+     * right/up and {@code ± normalHalfExtent} along the normal. The scan
+     * box passes {@code INFLUENCE_HALF_EXTENT + MAX_STEP} (#6 prefilter);
+     * the segment gate passes the true {@link #INFLUENCE_HALF_EXTENT}.
+     */
+    private static AABB influenceAabb(GateFrame frame, double normalHalfExtent) {
         Vec3d c = frame.center();
         Vec3d r = frame.right().scale(INFLUENCE_HALF_EXTENT);
         Vec3d u = frame.up().scale(INFLUENCE_HALF_EXTENT);
-        Vec3d n = frame.normal().scale(INFLUENCE_HALF_EXTENT);
+        Vec3d n = frame.normal().scale(normalHalfExtent);
         double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY, minZ = Double.POSITIVE_INFINITY;
         double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
         for (int i = 0; i < 8; i++) {
@@ -553,6 +706,89 @@ public final class FallbackTeleporter {
             maxZ = Math.max(maxZ, p.z());
         }
         return new AABB(minX, minY, minZ, maxX, maxY, maxZ);
+    }
+
+    /**
+     * External-teleport detector (REVIEW-teleporter §4; evidence in class
+     * javadoc): true when this tick's last position write was a
+     * moveTo-family teleport ({@code xo/yo/zo} pinned to {@code curr} but
+     * not to {@code prev}), or when the one-tick displacement exceeds the
+     * {@link #MAX_STEP} trust bound. Players and player-carrying roots are
+     * exempt from the xo test (connection tick pins their {@code xo} every
+     * tick) but not from the displacement bound.
+     */
+    private static boolean wasExternallyMoved(Entity root, Vec3d prevPos, Vec3d currPos) {
+        double dispSq = distSq(prevPos, currPos);
+        if (dispSq > MAX_STEP * MAX_STEP) {
+            return true;
+        }
+        if (distSq(root.xo, root.yo, root.zo, currPos) > XO_EPSILON_SQ) {
+            return false; // xo stale: normal setPos movement (or no move)
+        }
+        if (distSq(root.xo, root.yo, root.zo, prevPos) <= XO_EPSILON_SQ) {
+            return false; // xo == prev: no net move / teleport back to seed — harmless
+        }
+        if (root instanceof Player) {
+            return false;
+        }
+        // ItemEntity/ExperienceOrb.tick pin xo=getX() at tick start: an xo
+        // equal to curr is then indistinguishable from a teleport pin
+        // (depends on relative ordering), so the displacement bound above
+        // is their only external-move guard (documented residual).
+        if (root instanceof ItemEntity || root instanceof ExperienceOrb) {
+            return false;
+        }
+        return root.getSelfAndPassengers().noneMatch(passenger -> passenger instanceof Player);
+    }
+
+    /** Slab segment-vs-AABB test: does {@code a -> b} intersect the box? (perf prefilter, #6). */
+    private static boolean segmentIntersectsAabb(Vec3d a, Vec3d b, AABB box) {
+        double tMin = 0.0;
+        double tMax = 1.0;
+        double[][] axes = {
+                {a.x(), b.x() - a.x(), box.minX, box.maxX},
+                {a.y(), b.y() - a.y(), box.minY, box.maxY},
+                {a.z(), b.z() - a.z(), box.minZ, box.maxZ},
+        };
+        for (double[] axis : axes) {
+            double origin = axis[0];
+            double direction = axis[1];
+            double lo = axis[2];
+            double hi = axis[3];
+            if (direction == 0.0) {
+                if (origin < lo || origin > hi) {
+                    return false;
+                }
+                continue;
+            }
+            double t1 = (lo - origin) / direction;
+            double t2 = (hi - origin) / direction;
+            if (t1 > t2) {
+                double swap = t1;
+                t1 = t2;
+                t2 = swap;
+            }
+            tMin = Math.max(tMin, t1);
+            tMax = Math.min(tMax, t2);
+            if (tMin > tMax) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static double distSq(Vec3d a, Vec3d b) {
+        double dx = a.x() - b.x();
+        double dy = a.y() - b.y();
+        double dz = a.z() - b.z();
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    private static double distSq(double x, double y, double z, Vec3d p) {
+        double dx = x - p.x();
+        double dy = y - p.y();
+        double dz = z - p.z();
+        return dx * dx + dy * dy + dz * dz;
     }
 
     // ------------------------------------------------------------------
@@ -607,5 +843,32 @@ public final class FallbackTeleporter {
 
     private void pruneRejectLogTicks(long now) {
         lastRejectLogTick.values().removeIf(tick -> now - tick > 200L);
+        lastInfoLogTick.values().removeIf(tick -> now - tick > 200L);
+        lastPlayerFeedbackTick.values().removeIf(tick -> now - tick > 200L);
+    }
+
+    /** INFO-level reject logging, throttled to once per 200 ticks per key (obligations #9/#12). */
+    private void infoReject(MinecraftServer server, String key, String message) {
+        ServerLevel overworld = server.overworld();
+        long now = overworld != null ? overworld.getGameTime() : 0L;
+        Long last = lastInfoLogTick.get(key);
+        if (last == null || now - last >= 200L) {
+            lastInfoLogTick.put(key, now);
+            LOGGER.info("Doomgate fallback reject: {}", message);
+        }
+    }
+
+    /** Throttled action-bar "That gate is offline." for a ServerPlayer root (obligations #9/#12). */
+    private void notifyGateOffline(Entity root, long gameTime) {
+        if (!(root instanceof ServerPlayer player)) {
+            return;
+        }
+        UUID id = player.getUUID();
+        Long last = lastPlayerFeedbackTick.get(id);
+        if (last != null && gameTime - last < COOLDOWN_TICKS) {
+            return;
+        }
+        lastPlayerFeedbackTick.put(id, gameTime);
+        player.sendSystemMessage(Component.translatable("message.doomgate.gate_offline"), true);
     }
 }

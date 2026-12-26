@@ -39,7 +39,10 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  *
  * <p>Rings are built block-by-block like {@link GateLifecycleGameTests}, using
  * {@link GateGeometry#worldDelta} so perpendicular facings work. Centre bands
- * sit on a ladder at 233..360 (12 apart within a pair, 11 between pairs —
+ * sit on a ladder at 233..360 (12 apart within a pair, 11 between pairs;
+ * tests 7-9 time-share the 233/245, 256/268 and 279/291 pairs with late
+ * ring placement — centre Y above ~371 is unbuildable at origin Y=-60
+ * because the ring top would exceed build height 319 —
  * cross-instance neighbours are 8 apart in X, so 11 in Y cannot overwrite a
  * NORTH ring's cells), clear of every other suite's bands
  * (RingGameTests 8/25, GateLifecycleGameTests up to 144, DialerGameTests
@@ -319,7 +322,7 @@ public final class FallbackTravelGameTests {
                     ItemEntity item = itemRef[0];
                     ageBefore[0] = item.getAge();
                     Vec3 abs = helper.absoluteVec(backOf(centerA, Direction.NORTH));
-                    item.moveTo(abs.x, abs.y, abs.z, item.getYRot(), item.getXRot());
+                    item.setPos(abs.x, abs.y, abs.z); // walk path (see moveToRel)
                     item.setDeltaMovement(0.0, 0.0, 0.6);
                 })
                 .thenIdle(2)
@@ -380,6 +383,178 @@ public final class FallbackTravelGameTests {
                     helper.assertTrue(distToBExit > 10.0,
                             "pig must not appear at B after an off-aperture crossing, dist=" + distToBExit);
                     pig.discard();
+                    cleanupPair(helper, centerA, centerB);
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * (7) External teleport across the plane must NOT false-cross
+     * (REVIEW-teleporter §4): the pig is seeded on A's front side, then
+     * moved behind the plane by a real {@code teleportTo} (moveTo-family
+     * write pins {@code xo} to the destination). The teleporter re-seeds
+     * instead of sweeping, so the pig stays exactly where the teleport
+     * put it and never appears at B.
+     */
+    @GameTest(template = "empty", timeoutTicks = 400)
+    public static void fallbackExternalTeleportNoFalseCross(GameTestHelper helper) {
+        // Time-shared band 233/245 (test 1's pair, done ~t86): centre Y >371
+        // is unbuildable at origin Y=-60 (ring top would exceed 319), so
+        // late placement is the only way to add tests (IP/StartupReset precedent).
+        BlockPos centerA = new BlockPos(0, 233, 0);
+        BlockPos centerB = new BlockPos(0, 245, 0);
+        Entity[] pigRef = new Entity[1];
+
+        helper.startSequence()
+                .thenIdle(95)
+                .thenExecute(() -> {
+                    placeRing(helper, centerA, Direction.NORTH);
+                    placeRing(helper, centerB, Direction.NORTH);
+                })
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    assertFormed(helper, centerA, centerB);
+                    beginDialFallback(helper, centerA, centerB);
+                })
+                .thenIdle(GateState.KAWOOSH_TICKS + 8)
+                .thenExecute(() -> {
+                    assertOpenFallback(helper, centerA, centerB);
+                    pigRef[0] = spawnPig(helper, frontOf(centerA, Direction.NORTH));
+                })
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    Entity pig = pigRef[0];
+                    assertNearRel(helper, pig, frontOf(centerA, Direction.NORTH), 2.0,
+                            "pig should be seeded at A's front before the external teleport");
+                    Vec3 abs = helper.absoluteVec(backOf(centerA, Direction.NORTH));
+                    pig.teleportTo(abs.x, abs.y, abs.z);
+                    pig.setDeltaMovement(0.0, 0.0, 0.0);
+                })
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    Entity pig = pigRef[0];
+                    assertNearRel(helper, pig, backOf(centerA, Direction.NORTH), 2.5,
+                            "externally teleported pig should stay where the teleport put it");
+                    double distToBExit = pig.position().distanceTo(
+                            helper.absoluteVec(frontExitOf(centerB, Direction.NORTH)));
+                    helper.assertTrue(distToBExit > 10.0,
+                            "pig must NOT be gate-transported to B after an external teleport, dist=" + distToBExit);
+                    pig.discard();
+                    cleanupPair(helper, centerA, centerB);
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * (8) Fast swept crossing (REVIEW-teleporter obligation #6): Post-tick
+     * samples 50 blocks apart straddling the plane, NEITHER inside the
+     * ±4.5 true influence — only the MAX_STEP-expanded scan + segment
+     * prefilter can catch this. Scripted as a position jump because
+     * detection is sample-based (velocity only feeds the exit transform;
+     * a literal 50 b/t delta-movement would overshoot the scan box during
+     * the pig's own tick travel and test the wrong thing).
+     */
+    @GameTest(template = "empty", timeoutTicks = 400)
+    public static void fallbackFastCross50PerTick(GameTestHelper helper) {
+        // Time-shared band 256/268 (test 2's pair, done ~t101); see test 7.
+        BlockPos centerA = new BlockPos(0, 256, 0);
+        BlockPos centerB = new BlockPos(0, 268, 0);
+        Entity[] pigRef = new Entity[1];
+        Vec3 farBack = framePoint(centerA, Direction.NORTH, 0.0, -0.5, -25.0);
+        Vec3 farFront = framePoint(centerA, Direction.NORTH, 0.0, -0.5, 25.0);
+
+        helper.startSequence()
+                .thenIdle(110)
+                .thenExecute(() -> {
+                    placeRing(helper, centerA, Direction.NORTH);
+                    placeRing(helper, centerB, Direction.NORTH);
+                })
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    assertFormed(helper, centerA, centerB);
+                    beginDialFallback(helper, centerA, centerB);
+                })
+                .thenIdle(GateState.KAWOOSH_TICKS + 8)
+                .thenExecute(() -> {
+                    assertOpenFallback(helper, centerA, centerB);
+                    pigRef[0] = spawnPig(helper, farBack);
+                })
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    Entity pig = pigRef[0];
+                    assertNearRel(helper, pig, farBack, 2.0,
+                            "pig should be seeded 25 blocks behind A's plane (expanded zone)");
+                    moveToRel(helper, pig, farFront);
+                    pig.setDeltaMovement(0.0, 0.0, -1.0);
+                })
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    Entity pig = pigRef[0];
+                    // Back-of-A entry (d=-25 -> +25) exits B's BACK side (obligation #10).
+                    assertNearRel(helper, pig, backExitOf(centerB, Direction.NORTH), 4.0,
+                            "fast-crossing pig should be transported to B's back exit");
+                    double distToLand = pig.position().distanceTo(helper.absoluteVec(farFront));
+                    helper.assertTrue(distToLand > 10.0,
+                            "fast pig must not still be at its A-side landing spot, dist=" + distToLand);
+                    pig.discard();
+                    cleanupPair(helper, centerA, centerB);
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * (9) Wide entity / point crossing (obligation #7, SPEC §9.1 point
+     * model): an iron golem (1.4 wide) centred 0.5 in front of the plane —
+     * leading edge already 0.2 past the plane — must NOT trigger; moving
+     * its CENTRE across the plane must. Asserts the documented behaviour
+     * as-is (no leading-edge sweep; see FallbackTeleporter javadoc).
+     */
+    @GameTest(template = "empty", timeoutTicks = 400)
+    public static void fallbackWideEntityCentreCrossing(GameTestHelper helper) {
+        // Time-shared band 279/291 (test 3's pair, done ~t116); see test 7.
+        BlockPos centerA = new BlockPos(0, 279, 0);
+        BlockPos centerB = new BlockPos(0, 291, 0);
+        Entity[] golemRef = new Entity[1];
+        Vec3 edgePast = framePoint(centerA, Direction.NORTH, 0.0, -0.5, 0.5);
+        Vec3 centreBack = framePoint(centerA, Direction.NORTH, 0.0, -0.5, -0.5);
+
+        helper.startSequence()
+                .thenIdle(125)
+                .thenExecute(() -> {
+                    placeRing(helper, centerA, Direction.NORTH);
+                    placeRing(helper, centerB, Direction.NORTH);
+                })
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    assertFormed(helper, centerA, centerB);
+                    beginDialFallback(helper, centerA, centerB);
+                })
+                .thenIdle(GateState.KAWOOSH_TICKS + 8)
+                .thenExecute(() -> {
+                    assertOpenFallback(helper, centerA, centerB);
+                    Entity golem = helper.spawnWithNoFreeWill(EntityType.IRON_GOLEM, edgePast);
+                    golem.setNoGravity(true);
+                    golem.setDeltaMovement(0.0, 0.0, 0.0);
+                    golemRef[0] = golem;
+                })
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    Entity golem = golemRef[0];
+                    assertNearRel(helper, golem, edgePast, 2.0,
+                            "golem centre in front of plane (edge past it) should seed without crossing");
+                    double distToBExit = golem.position().distanceTo(
+                            helper.absoluteVec(frontExitOf(centerB, Direction.NORTH)));
+                    helper.assertTrue(distToBExit > 10.0,
+                            "partial-body overlap must not transport the golem, dist=" + distToBExit);
+                    moveToRel(helper, golem, centreBack);
+                    golem.setDeltaMovement(0.0, 0.0, 0.0);
+                })
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    Entity golem = golemRef[0];
+                    assertNearRel(helper, golem, frontExitOf(centerB, Direction.NORTH), 3.5,
+                            "centre crossing should transport the wide golem to B's front exit");
+                    golem.discard();
                     cleanupPair(helper, centerA, centerB);
                 })
                 .thenSucceed();
@@ -482,9 +657,17 @@ public final class FallbackTravelGameTests {
         return pig;
     }
 
+    /**
+     * Scripted one-tick "walk" via {@code setPos} — the write path vanilla
+     * {@code move()} uses (it never pins {@code xo/yo/zo}). Deliberately NOT
+     * {@code moveTo}: that is the teleport-family write the teleporter now
+     * detects as an external move (REVIEW-teleporter §4), so walk-by-moveTo
+     * would (correctly) re-seed instead of crossing. The external-teleport
+     * test below uses real {@code teleportTo} for exactly that contrast.
+     */
     private static void moveToRel(GameTestHelper helper, Entity entity, Vec3 relPos) {
         Vec3 abs = helper.absoluteVec(relPos);
-        entity.moveTo(abs.x, abs.y, abs.z, entity.getYRot(), entity.getXRot());
+        entity.setPos(abs.x, abs.y, abs.z);
     }
 
     private static void assertNearRel(GameTestHelper helper, Entity entity, Vec3 relExpected,
