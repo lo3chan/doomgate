@@ -12,12 +12,12 @@ pending the live A/B (step 2); only the GC JVM-args file was changed + pushed.
 
 | ID | Finding (telemetry §6) | Status after this triage | Next action |
 |---|---|---|---|
-| P1 | Immersive Portals chunk-ticket failures: 4,822× `ImmPtlChunkTickets`, ~23–28/min steady incl. lag-free Spark window (426/15 min = 100% of ERRORs), repeated same coords (1,643 distinct, up to 18×), all dimensions | **Sandbox evidence collected (Task A); live A/B still required.** Flip boots clean headless, but no players ⇒ no portal/chunk-ticket traffic exercised. Repo `config/immersive_portals.json` UNCHANGED (both flags still `true`). | Live step 2 (§7): `enableImmPtlChunkLoading=false`, keep normal=`true`, restart in maintenance window, 30–60 min incl. portal round-trips OW↔nether, OW↔aether both ways + 5–10 min fresh exploration; measure errors/min. Roll back if portals broken even if errors drop. |
+| P1 | Immersive Portals chunk-ticket failures: 4,822× `ImmPtlChunkTickets`, ~23–28/min steady incl. lag-free Spark window (426/15 min = 100% of ERRORs), repeated same coords (1,643 distinct, up to 18×), all dimensions | **Sandbox evidence collected (Task A); live A/B still required.** Flip boots clean headless, but no players ⇒ no portal/chunk-ticket traffic exercised. Repo `config/immersive_portals.json` UNCHANGED (both flags still `true`). | Live step 2 (§7): `enableImmPtlChunkLoading=false`, keep normal=`true`, restart in maintenance window, 30–60 min incl. portal round-trips OW↔nether, OW↔aether both ways + 5–10 min fresh exploration; measure errors/min. Roll back if portals broken even if errors drop. Include cross-portal view checks (`enableCrossPortalView` behavior: both sides, look/walk through). |
 | P2 | Exploration stalls: `Can't keep up` ×68, worst 5,476 ms/109 ticks, clustered on new-terrain push; 0 in lag-free Spark window | Unchanged, mitigation-only. `view-distance=12` is env-forced (stack 125), `sync-chunk-writes=true` on NVMe+LZ4 likely minor (DeepSeek: demote to optional/late, small data-loss risk) | Step 6 (after A/B): view 12→10 via container env (~29% fewer view columns). Do NOT touch sync-writes unless disk latency proven. Keep view constant during steps 2–3 so error baseline stays attributable. |
 | P3 | Memory thin: heap `-Xmx6G` in 8.6 GB container, 83% (2 players) → 93% (3 players); ~1.8–2.0 GB non-heap by subtraction; GC log stale ⇒ pauses unverifiable | **Limit-first rule confirmed:** never raise heap inside 8.6G limit (8G heap + ~2G non-heap > limit ⇒ near-certain OOM-kill). Container limit `8.6→12G` (heap stays 6G) is a **live Portainer stack 125 edit** — repo has no compose (Task C). GC logging now fixed in repo + sandbox-verified (Task B) ⇒ step 0 GC part done repo-side, live deploy pending. | Step 1: verify ≥~4 GB host RAM truly free on `itso` (32 GB shared), then stack 125 limit 8.6→12G. Heap 6→8G only later (step 5) with limit ≥12G. |
 | P4 | Waystones-removal residue: 6× `ChunkSerializer` recoverable, self-healing, 0 new in profile window | Clean / ignore. Confirmed no action. | None. |
 | P5 | Boot health clean: `Done (3.842s)`, 0 FATAL / mixin / config-load failures; 5 benign boot ERRORs (Mods Optimizer sable_interaction_fix parse ×2 + RuntimeDistCleaner ×3) | Clean confirmed live; sandbox boots reproduce the same benign signature (7 ERROR lines incl. TagLoader lush + e4mc, see Task A) | None. |
-| P6 (GC log) | `/data/logs/gc.log*` stale 19:11 pre-final-boot, 17,566 B ×3 frozen ⇒ `-Xlog:gc` not effective live | **Fixed in repo + sandbox-verified (Task B):** `server/user_jvm_args.txt` now `gc*:file=/data/logs/gc.log:time,uptime:filecount=3,filesize=16M`, pushed `4fb8318`. Live deploy = step 0 below. | Deploy args file to live `/data/user_jvm_args.txt`, restart (step 0/1/2 window), verify mtime advances; if still stale, check effective flags (`jcmd`/cmdline) for a `JAVA_TOOL_OPTIONS` override. |
+| P6 (GC log) | `/data/logs/gc.log*` stale 19:11 pre-final-boot, 17,566 B ×3 frozen — consistent with `-Xlog` flags not being applied live (cause unproven: CWD-relative path vs env override) | **Fixed in repo + sandbox-verified (Task B):** `server/user_jvm_args.txt` now `gc*:file=/data/logs/gc.log:time,uptime:filecount=3,filesize=16M`, pushed `4fb8318`. Live deploy = step 0 below. | Deploy args file to live `/data/user_jvm_args.txt`, restart (step 0/1/2 window), verify mtime advances; if still stale, check effective flags (`jcmd`/cmdline) for a `JAVA_TOOL_OPTIONS` override. |
 
 ## Task A — IP flag sandbox A/B (evidence only, NO repo config change)
 
@@ -65,7 +65,10 @@ Source file: `server/user_jvm_args.txt` (repo root of aeroscapes-server; consume
 
 - Before: `-Xlog:gc*:file=logs/gc.log:time,uptime:filecount=5,filesize=10M` (relative path;
   mirrors CWD-dependent — works in sandbox where CWD = server dir, stale live at
-  `/data/logs/gc.log*` 19:11, 17,566 B ×3).
+  `/data/logs/gc.log*` 19:11, 17,566 B ×3). Stale live log is **consistent with** the
+  flags not being applied (e.g. CWD-relative resolution or an env override), but the
+  exact cause is unproven — do not treat it as established until step 0 checks
+  effective VM flags.
 - After: `-Xlog:gc*:file=/data/logs/gc.log:time,uptime:filecount=3,filesize=16M`
   (absolute ⇒ CWD-independent; rotation 3×16M). Rest of line unchanged
   (`-XX:+UseZGC -XX:+ZGenerational … -Xmx6G -Xms6G -XX:SoftMaxHeapSize=5G`).
@@ -113,24 +116,60 @@ over compose/stack-like files ⇒ no hits in repo config). Therefore:
 Order per telemetry §7 (DeepSeek-refined): backup+snapshot+GC → limit → IP flag A/B.
 One variable per restart where practical. Verify the live paths exist before overwriting.
 
-### Step 0 — backup, snapshot, GC logging deploy
+### Step 0 — preconditions, backup, snapshot, baseline, GC logging deploy
+
+Authoritative procedure: **OPS-RUNBOOK §3a Step 0** (aeroscapes-server repo).
+This section mirrors its commands; if they diverge, the runbook wins.
+
+**Safety preamble (from §3a):** warn players, confirm `rcon-cli list` shows 0
+online, and run `rcon-cli save-all flush` before snapshot/backup. Earlier a
+root helper wrote root-owned files under `/data` → `AccessDeniedException` on
+`fml.toml`/`user_jvm_args.txt` crash-loop; any helper writing to `/data` must run
+as uid 1000, then `chown 1000:1000` and verify `find /data -maxdepth 2 -user root`.
+
+**Snapshot scope note (from §3a):** `/data/scripts/btrfs_snapshot.sh` snapshots
+**only the main world `aeroscapes_world`** (detects `level-name=` in
+`/data/server.properties`, defaults to `aeroscapes_world`; skips when 0 players
+online unless second arg `--force`). It does **not** cover `aeroscapes_skyworld`
+or other loaded `/data/<world>` dirs — the `cp -a` loop below must cover every
+world save.
 
 ```sh
-# 0a. Full world backup + config/log snapshot (paths per telemetry §9; adapt BACKUP_DIR)
-BACKUP_DIR=/data/automodpack/.telemetry-backup-$(date +%Y%m%d-%H%M%S)
-mkdir -p "$BACKUP_DIR"
-cp -a /data/aeroscapes_world "$BACKUP_DIR/world"          # verify level-name first
-cp -a /data/config /data/logs "$BACKUP_DIR/" 2>/dev/null
-cp -a /data/user_jvm_args.txt /data/server.properties "$BACKUP_DIR/" 2>/dev/null
-ls -la "$BACKUP_DIR"                                       # must exist + non-empty world
+# 0a. Full backup + snapshot per OPS-RUNBOOK §3a Step 0 (all worlds, mods, packs)
+DATE=$(date +%Y-%m-%d_%H%M%S)
+BACKUP=/data/backups/pre-maint-${DATE}
+mkdir -p "$BACKUP"
+cp -a /data/mods "$BACKUP/mods"
+cp -a /data/config "$BACKUP/config"
+cp -a /data/defaultconfigs "$BACKUP/defaultconfigs"
+cp -a /data/global_packs "$BACKUP/global_packs"
+cp -a /data/automodpack/host-modpack/main "$BACKUP/host-pack-main"
+cp -a /data/aeroscapes_world/datapacks "$BACKUP/world_datapacks"
+# ALL world saves (snapshot covers aeroscapes_world ONLY; includes aeroscapes_skyworld + any other /data/<world>):
+ls -d /data/aeroscapes_*                     # discovery: worlds present (incl. skyworld)
+mkdir -p "$BACKUP/worlds"
+for W in /data/aeroscapes_* /data/world; do
+  [ -d "$W" ] && cp -a "$W" "$BACKUP/worlds/$(basename "$W")"
+done
+cp -a /data/server.properties "$BACKUP/server.properties"
+cp -a /data/user_jvm_args.txt "$BACKUP/user_jvm_args.txt"
+cp -a /data/logs "$BACKUP/logs"
+/data/scripts/btrfs_snapshot.sh pre-maint-${DATE} --force
+ls -la "$BACKUP" "$BACKUP/worlds"          # verify non-empty worlds incl. skyworld
 
 # 0b. Baseline metrics to compare steps 1–2 against (run BEFORE restart, players on is fine)
-grep -c ImmPtlChunkTickets /data/logs/latest.log
-grep -c "Can't keep up" /data/logs/latest.log; date -u
+LOG=/data/logs/latest.log
+grep -c ImmPtlChunkTickets "$LOG"          # baseline 4,822 (~23–28/min)
+grep -c "Can't keep up" "$LOG"             # baseline 68
+grep -oE "Can't keep up!.*" "$LOG" | tail -n 5   # note worst stall
+free -g                                    # host free RAM (32 GB shared)
+cat /sys/fs/cgroup/memory.max              # current container limit (~8.6G)
+date -u
 
 # 0c. Deploy fixed GC args (repo commit 4fb8318). Verify the live file path first:
+#     source file = repo server/user_jvm_args.txt (aeroscapes-server repo, consumed by server/run.sh)
 ls -la /data/user_jvm_args.txt && cat /data/user_jvm_args.txt
-cp repos/aeroscapes-server/server/user_jvm_args.txt /data/user_jvm_args.txt  # if path confirmed
+cp /path/to/aeroscapes-server/server/user_jvm_args.txt /data/user_jvm_args.txt  # substitute confirmed repo checkout path
 #    fallback if live args come from stack env JAVA_TOOL_OPTIONS/JVM_ARGS instead:
 #    put the same -Xlog:gc*:file=/data/logs/gc.log:time,uptime:filecount=3,filesize=16M there.
 
@@ -138,10 +177,12 @@ cp repos/aeroscapes-server/server/user_jvm_args.txt /data/user_jvm_args.txt  # i
 free -h; docker stats --no-stream aeroscapes-server
 ```
 
-After the step-0 restart (combine with step 1 or 2 restart to save downtime):
+After the step-0 restart (combine with step 1 or 2 restart to save downtime),
+per §3a verify fresh writes **and** rotation files across restarts (`filecount=3`):
 
 ```sh
-ls -la /data/logs/gc.log*        # mtime must be NOW, size growing
+ls -l /data/logs/gc.log*        # gc.log + rotated files exist; mtime must be NOW, size growing
+tail -n 5 /data/logs/gc.log*
 head -n 3 /data/logs/gc.log      # timestamps during THIS boot
 # If still stale: inspect effective flags (needs jcmd in container):
 docker exec aeroscapes-server sh -c 'cat /proc/1/cmdline | tr "\0" " "; echo'
@@ -176,10 +217,11 @@ grep -n "enableImmPtlChunkLoading\|serverSideNormalChunkLoading\|dimStackPreset"
 # expect: serverSideNormalChunkLoading true / enableImmPtlChunkLoading false / dimStackPreset absent
 
 # 2b. Restart stack 125 (maintenance window), then verify boot + GC log (step 0d checks)
-# 2c. Test 30–60 min WITH PLAYERS:
-#     - portal round-trips OW<->nether and OW<->aether, BOTH directions, multiple/linked portals
+# 2c. Test 30–60 min WITH PLAYERS (portal matrix per OPS-RUNBOOK §3a Step 2):
+#     - portal round-trips OW<->Nether and OW<->Aether, BOTH directions, multiple/linked portals
+#     - cross-portal view (`enableCrossPortalView` behavior): stand on both sides, look/walk through, ship/gate crossing if available
 #     - 5–10 min fresh-terrain exploration; watch for stuck "loading chunks" on portal entry
-#     - Spark 5–10 min during exploration (console/RCON `spark profiler start|stop`)
+#     - optional 900 s Spark during exploration (`rcon-cli "spark profiler --timeout 900"`, note RCON stdout may be empty; verify via log markers)
 # 2d. Measure (compare to 0b baseline ~25/min):
 grep -c ImmPtlChunkTickets /data/logs/latest.log; grep "Can't keep up" /data/logs/latest.log | tail -5
 docker stats --no-stream aeroscapes-server; ls -la /data/logs/gc.log*
