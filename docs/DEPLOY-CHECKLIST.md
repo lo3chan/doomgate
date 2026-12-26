@@ -79,10 +79,16 @@ On host `itso` (inside the container / `/data` volume):
    ```
 
 2. Back up everything that will change. The house Btrfs snapshot tool
-   (`scripts/btrfs_snapshot.sh`) snapshots **only the world**
-   (`cp --reflink=always -r "/data/${LEVEL_NAME}" ...`) and is intended for
-   world rollback, so run it **and** take explicit `cp -a` copies of the
-   mods/config trees:
+   (`scripts/btrfs_snapshot.sh`) snapshots **only the main world,
+   `aeroscapes_world`** — it detects `LEVEL_NAME` from `level-name=` in
+   `/data/server.properties`, defaulting to `aeroscapes_world` (`:10-13`),
+   and copies `"/data/${LEVEL_NAME}"` alone (`:44`,
+   `cp --reflink=always -r`). It does **not** snapshot `aeroscapes_skyworld`
+   or any other loaded world. Doomgate gates placed in skyworld would survive
+   a snapshot-only rollback while the restored mods drop the jar (see §5).
+   Run the snapshot **and** take explicit `cp -a` copies of the mods/config
+   trees **and every world save** (`aeroscapes_world`, `aeroscapes_skyworld`,
+   plus any other `/data/<world>` dirs present):
 
    ```sh
    DATE=$(date +%Y-%m-%d)
@@ -95,6 +101,13 @@ On host `itso` (inside the container / `/data` volume):
    cp -a /data/resourcepacks "$BACKUP/resourcepacks"
    cp -a /data/scripts "$BACKUP/scripts"
    cp -a /data/aeroscapes_world/datapacks "$BACKUP/world_datapacks"
+   # ALL world saves (snapshot covers aeroscapes_world ONLY; this file copy
+   # must include aeroscapes_skyworld and any other loaded /data/<world> dirs):
+   ls -d /data/aeroscapes_*                     # discovery: worlds present
+   mkdir -p "$BACKUP/worlds"
+   for W in /data/aeroscapes_* /data/world; do
+     [ -d "$W" ] && cp -a "$W" "$BACKUP/worlds/$(basename "$W")"
+   done
    cp -a /data/automodpack/host-modpack/main "$BACKUP/host-pack-main"
    cp -a /data/server.properties "$BACKUP/server.properties"
 
@@ -463,9 +476,17 @@ mod is gone. Therefore pick one of these two paths:
    Restore every server tree from `$BACKUP` **and** restore
    `/data/aeroscapes_world` from the §1 pre-tune Btrfs snapshot (or a
    matching pre-deploy world backup), so world, mods, and configs all match
-   the pre-deploy state. Restoring the world snapshot removes everything
-   placed since it, including Doomgate blocks, so no manual gate removal is
-   needed before the restore.
+   the pre-deploy state. Restoring the `aeroscapes_world` snapshot removes
+   everything placed there since it, including Doomgate blocks, so no manual
+   gate removal is needed **for that world**.
+   **Skyworld caution:** the §1 Btrfs snapshot covers `aeroscapes_world`
+   only (`scripts/btrfs_snapshot.sh:10-13,44`), so snapshot restore alone is
+   **insufficient** for `aeroscapes_skyworld` (or any other loaded world):
+   gates placed there would remain while the restored `mods/` drops the
+   Doomgate jar → destroyed blocks. In the same rollback, also restore
+   `aeroscapes_skyworld` (and every other loaded world) from the §1
+   `$BACKUP/worlds/<world>` file copy. If the skyworld file backup from §1 is
+   unavailable, do **not** remove the Doomgate jar — use path 2 instead.
 2. **Keep the current world — keep the Doomgate jar installed.** If you do
    not restore the world snapshot, do **not** remove the Doomgate mod while
    any placed gate blocks exist: either full-restore the world (path 1) or
@@ -482,11 +503,19 @@ Restore flow (path 1 — full rollback):
 ```sh
 # 1. Stop the server cleanly first (rcon-cli save-all flush; rcon-cli stop).
 DATE=$(date +%Y-%m-%d); BACKUP=/data/backups/pre-tune-${DATE}
-# 2. Restore the world from the pre-tune Btrfs snapshot (do this as part of
-#    full rollback; scripts/btrfs_restore.sh restores /data/aeroscapes_world
+# 2. Restore the main world from the pre-tune Btrfs snapshot (do this as part
+#    of full rollback; scripts/btrfs_restore.sh restores /data/aeroscapes_world
 #    only, stops the server itself, and takes a safety snapshot first):
 ls /data/backups/snapshots/ | grep _pre-tune     # pick the pre-tune snapshot id
 /data/scripts/btrfs_restore.sh <snapshot_id>
+# 2b. Restore skyworld + any other worlds from §1 file backup (snapshot does
+#     NOT cover them; omit this only if you accept keeping the Doomgate jar):
+for W in "$BACKUP"/worlds/*; do
+  [ -d "$W" ] || continue
+  name=$(basename "$W")
+  [ "$name" = "aeroscapes_world" ] && continue
+  rm -rf "/data/$name" && cp -a "$W" "/data/$name"
+done
 # 3. Restore server files (mods/config/defaultconfigs/global_packs/
 #    resourcepacks/scripts/datapacks/host-pack/properties):
 rm -rf /data/mods /data/config /data/defaultconfigs /data/global_packs \
@@ -556,7 +585,7 @@ exceed ~8G). The server runs `-Xmx6G -Xms6G` (`server/user_jvm_args.txt`).
 ## 7. Sign-off checklist
 
 - [ ] Repo main pulled and `git lfs pull`; head sha recorded
-- [ ] 0 players, `save-all flush`, pre-tune backup of mods/config/defaultconfigs/global_packs/resourcepacks/scripts/world datapacks/host-pack/properties + Btrfs world snapshot
+- [ ] 0 players, `save-all flush`, pre-tune backup of mods/config/defaultconfigs/global_packs/resourcepacks/scripts/world datapacks/host-pack/properties + both worlds backed up (Btrfs snapshot = main `aeroscapes_world` only; file backup `$BACKUP/worlds/` = `aeroscapes_world` + `aeroscapes_skyworld` + any other loaded world)
 - [ ] `/data/mods` = 159 jars (no waystones×2, no DnT, no Sable 2.0.6; Doomgate 1.0.0; Sable 2.0.7 patched priority=1500; FFAPI present)
 - [ ] `/data/config` = 301 files incl. tuned DH/IP; `/data/defaultconfigs` has doomgate template; `/data/global_packs` = 191 files
 - [ ] 4 `zzz_fix_*.zip` in `/data/aeroscapes_world/datapacks/`
