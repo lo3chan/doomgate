@@ -145,7 +145,11 @@ public final class PortalReconciler {
         try {
             return !portal.isPortalValid();
         } catch (RuntimeException e) {
-            return false; // a validity probe must never throw mid-removeIf; keep the portal
+            // Fail closed (REVIEW-ipbridge §4 / REVIEW-fix4 deferred isStale probe):
+            // a consistently throwing validity probe must not keep an orphan alive.
+            LOGGER.warn("Doomgate IP reconciler portal validity probe failed for tag {}; treating as stale: {}",
+                    portal.portalTag, e.toString());
+            return true;
         }
     }
 

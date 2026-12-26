@@ -47,12 +47,14 @@ import qouteall.q_misc_util.my_util.DQuaternion;
  * <p><b>Classloader isolation (hard requirement):</b> this class lives in
  * {@code compat/ip} and is the only kind of class allowed to reference
  * {@code qouteall.imm_ptl.*} types. Core code never links against it: the core-side
- * {@code compat.IPTickShim} invokes {@link #tick(ServerTickEvent.Post)} and
- * {@link #onServerStarted(ServerStartedEvent)} reflectively, and only after
- * {@link IPCompat} confirms the mod is loaded and enabled. No method here returns
- * or accepts an IP type in its signature (the test introspection getters below
- * expose booleans/counts/UUIDs only), so even the {@code compat/ip} boundary stays
- * auditable.
+ * {@code compat.IPTickShim} invokes {@link #tick(ServerTickEvent.Post)},
+ * {@link #onServerStarted(ServerStartedEvent)} and {@link #onServerStopping(MinecraftServer)}
+ * reflectively whenever the mod is loaded. The bridge's own config checks gate
+ * creation/connection reset, while orphan sweeps and teardown cleanup always run
+ * when IP is present (so stale portals cannot outlive a clean stop or a disabled
+ * bridge). No method here returns or accepts an IP type in its signature (the
+ * test introspection getters below expose booleans/counts/UUIDs only), so even the
+ * {@code compat/ip} boundary stays auditable.
  *
  * <p><b>Creation sequence</b> (per connection, server thread, only once <i>both</i>
  * gate block entities are OPEN under a persisted IP record):
@@ -115,24 +117,25 @@ import qouteall.q_misc_util.my_util.DQuaternion;
  * skips IP records with a live pair, and the IP×Sable bridge jar owns ship
  * interaction (SERVER-COMPAT §6).
  *
- * <p><b>Startup reconciliation:</b> {@link #onServerStarted} (a) drops any stale
- * in-memory pairs from a previous server in this JVM, (b) closes loaded gate BEs
- * that still carry a persisted connection (public {@code closeGate()} drives the
- * legal OPEN/GATEWARM→CLOSING→IDLE and DIALING→IDLE paths) and then discards all
- * persisted connection records via {@code removeAllConnections()} (SPEC §7/§8:
- * connections never auto-reopen), and (c) sweeps orphan {@code doomgate:} portals
- * from IP's SavedData via {@link PortalReconciler}. Gate chunks that load only
- * <i>after</i> startup are covered by the every-100-ticks orphan-BE reset in
- * {@link #tick}. <b>Known gap:</b> this startup reset only runs when IP is present
- * and enabled (the shim gates it); an IP-absent deployment still needs the same
- * unconditional core-side reset — that belongs to core lifecycle code (a
- * {@code GateBlockEntity} startup helper called from a core subscriber), tracked
- * here as a follow-up rather than edited from the bridge.
+ * <p><b>Startup reconciliation:</b> {@link #onServerStarted} always (IP present,
+ * even when {@code ipBridgeEnabled=false}) drops any stale in-memory pairs from a
+ * previous server in this JVM and sweeps orphan {@code doomgate:} portals from
+ * every level's GlobalPortalStorage via {@link PortalReconciler}. When the bridge
+ * is enabled it additionally closes loaded gate BEs that still carry a persisted
+ * connection (public {@code closeGate()} drives the legal
+ * OPEN/GATEWARM→CLOSING→IDLE and DIALING→IDLE paths) and discards all persisted
+ * connection records via {@code removeAllConnections()} (SPEC §7/§8: connections
+ * never auto-reopen). Core-side {@code StartupReconciler} performs the same gate/
+ * connection reset unconditionally, so a disabled bridge still gets core cleanup.
+ * Gate chunks that load only <i>after</i> startup are covered by the every-100-ticks
+ * orphan-BE reset in {@link #tick}.
  *
  * <p><b>Exception safety:</b> every per-connection create/teardown is wrapped; one
  * bad pair logs a warning and never kills the tick loop, and {@link #tick} itself
- * is fully guarded. Server thread only (event-bus POST tick + GameTest/manual
- * calls are on the server thread).
+ * is fully guarded. {@link #onServerStopping(MinecraftServer)} tears down every
+ * registered pair and clears the core pair registry regardless of config, with a
+ * per-pair catch plus an outer catch so stop never hangs or throws. Server thread
+ * only (event-bus POST tick + GameTest/manual calls are on the server thread).
  */
 public final class PortalBridge {
 
@@ -230,20 +233,50 @@ public final class PortalBridge {
         MinecraftServer server = event.getServer();
         resetForServer(server);
         try {
-            DoomgateSavedData data = DoomgateSavedData.get(server);
-            List<ConnectionRecord> persisted = new ArrayList<>(data.connections());
             int closedBases = 0;
-            for (ConnectionRecord connection : persisted) {
-                closedBases += closeLoadedGateBe(server, connection.srcGateId(), "server-start reconciliation");
-                closedBases += closeLoadedGateBe(server, connection.dstGateId(), "server-start reconciliation");
+            int discarded = 0;
+            if (IPCompat.isBridgeActive()) {
+                DoomgateSavedData data = DoomgateSavedData.get(server);
+                List<ConnectionRecord> persisted = new ArrayList<>(data.connections());
+                for (ConnectionRecord connection : persisted) {
+                    closedBases += closeLoadedGateBe(server, connection.srcGateId(), "server-start reconciliation");
+                    closedBases += closeLoadedGateBe(server, connection.dstGateId(), "server-start reconciliation");
+                }
+                discarded = data.removeAllConnections().size();
             }
-            int discarded = data.removeAllConnections().size();
+            // Orphan sweep is independent of ipBridgeEnabled (REVIEW-fix4 LOW):
+            // stale doomgate-tagged portals must never survive a restart merely
+            // because the bridge config is off (or the shim was resolved while off).
             int swept = PortalReconciler.sweepOrphans(server);
             LOGGER.info("Doomgate IP startup reconciliation: closed {} loaded stale gate(s), "
                             + "discarded {} persisted connection(s), swept {} orphan portal(s)",
                     closedBases, discarded, swept);
         } catch (RuntimeException e) {
             LOGGER.warn("Doomgate IP startup reconciliation failed", e);
+        }
+    }
+
+    /**
+     * Server-stop teardown hook (invoked reflectively from the core shim on
+     * {@code ServerStoppingEvent} whenever IP is loaded, regardless of
+     * {@code ipBridgeEnabled}). Removes every registered pair (both portals and
+     * the retained loader by reference) through {@link #teardown} and clears the
+     * core {@link IpPairRegistry}. Idempotent and exception-safe: per-pair failures
+     * are caught/logged, an outer catch guards the loop, and stop never throws.
+     */
+    public static void onServerStopping(MinecraftServer server) {
+        if (server == null) {
+            return;
+        }
+        try {
+            for (UUID connId : new ArrayList<>(PAIRS.keySet())) {
+                teardownQuietly(connId, server);
+            }
+            IpPairRegistry.clear();
+        } catch (RuntimeException e) {
+            LOGGER.warn("Doomgate IP bridge server-stopping teardown failed", e);
+        } finally {
+            IpPairRegistry.clear(); // no live pair survives stop, whatever happened above
         }
     }
 
@@ -595,6 +628,39 @@ public final class PortalBridge {
     // ------------------------------------------------------------------
     // Server identity / test introspection (no IP types in any signature)
     // ------------------------------------------------------------------
+
+    /**
+     * Test fixture: adds a minimal valid global portal carrying {@code tag} to
+     * {@code level}'s storage (no pair, no loader). Used by the sweep tests to
+     * simulate a stale portal left behind by a previous run.
+     */
+    public static boolean addTaggedPortalForTest(ServerLevel level, String tag) {
+        if (level == null || tag == null) {
+            return false;
+        }
+        try {
+            Portal portal = Portal.ENTITY_TYPE.create(level);
+            if (portal == null) {
+                return false;
+            }
+            Vec3 pos = Vec3.atCenterOf(level.getSharedSpawnPos());
+            portal.setOriginPos(pos);
+            portal.setAxisW(new Vec3(1.0, 0.0, 0.0));
+            portal.setAxisH(new Vec3(0.0, 1.0, 0.0));
+            portal.setWidth(1.0);
+            portal.setHeight(1.0);
+            portal.setDestinationDimension(level.dimension());
+            portal.setDestination(pos);
+            portal.setIsVisible(false);
+            portal.setTeleportable(false);
+            portal.portalTag = tag;
+            PortalAPI.addGlobalPortal(level, portal);
+            return true;
+        } catch (RuntimeException e) {
+            LOGGER.warn("Doomgate IP bridge test portal add failed for tag {}: {}", tag, e.toString());
+            return false;
+        }
+    }
 
     /** Drops in-memory pairs when the owning server instance changes (restart in one JVM). */
     private static void resetForServer(MinecraftServer server) {

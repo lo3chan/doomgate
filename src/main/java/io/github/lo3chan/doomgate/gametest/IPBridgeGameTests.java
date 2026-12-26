@@ -15,6 +15,7 @@ import io.github.lo3chan.doomgate.travel.Vec3d;
 import io.github.lo3chan.doomgate.stargate.ConnectionManager;
 import io.github.lo3chan.doomgate.stargate.GateAddressing;
 import io.github.lo3chan.doomgate.stargate.GateState;
+import io.github.lo3chan.doomgate.stargate.IpPairRegistry;
 import java.lang.reflect.Method;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
@@ -27,6 +28,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
+import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -378,6 +380,107 @@ public final class IPBridgeGameTests {
                             -1.5, +1.25, +1);
                     pig.discard();
                     cleanupPair(helper, centerA, centerB);
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * (7) FIX-6 stopping teardown: with a live pair, invoking
+     * {@link PortalBridge#onServerStopping} directly removes both tagged
+     * portals + retained loader, clears the pair map and the core
+     * {@link IpPairRegistry}, and is idempotent. Reuses the finished test-(6)
+     * band (325/337) after {@code ~t300} cleanup.
+     */
+    @GameTest(template = "empty", timeoutTicks = 900)
+    public static void ip_bridge_server_stopping_tears_down_pairs(GameTestHelper helper) {
+        BlockPos centerA = new BlockPos(0, 325, 0);
+        BlockPos centerB = new BlockPos(0, 337, 0);
+        UUID[] connRef = new UUID[1];
+
+        helper.startSequence()
+                .thenIdle(310)
+                .thenExecute(() -> {
+                    assertIpPresent(helper);
+                    placeRing(helper, centerA, Direction.NORTH);
+                    placeRing(helper, centerB, Direction.NORTH);
+                })
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    assertFormed(helper, centerA, centerB);
+                    connRef[0] = beginDialIp(helper, centerA, centerB);
+                })
+                .thenIdle(GateState.KAWOOSH_TICKS + 10)
+                .thenExecute(() -> {
+                    UUID connId = connRef[0];
+                    assertOpenIp(helper, centerA, centerB, connId);
+                    helper.assertTrue(PortalBridge.hasPair(connId),
+                            "pair should be live before simulated server stop");
+                    helper.assertTrue(PortalBridge.taggedPortalCount(helper.getLevel(), connId) == 2,
+                            "both tagged portals should be stored before simulated server stop");
+                    helper.assertTrue(IpPairRegistry.isActive(connId),
+                            "pair registry should mark the live pair active before simulated stop");
+
+                    PortalBridge.onServerStopping(helper.getLevel().getServer());
+
+                    helper.assertTrue(!PortalBridge.hasPair(connId),
+                            "server-stopping teardown must remove the pair record");
+                    helper.assertTrue(!PortalBridge.hasChunkLoader(connId),
+                            "server-stopping teardown must remove the retained chunk loader");
+                    helper.assertTrue(PortalBridge.taggedPortalCount(helper.getLevel(), connId) == 0,
+                            "server-stopping teardown must remove both tagged portals");
+                    helper.assertTrue(PortalBridge.registeredConnectionIds().isEmpty(),
+                            "server-stopping teardown must leave no registered pairs");
+                    helper.assertTrue(!IpPairRegistry.isActive(connId),
+                            "server-stopping teardown must clear the pair registry mark");
+
+                    // Idempotent second call: still safe, still no pairs/portals.
+                    PortalBridge.onServerStopping(helper.getLevel().getServer());
+                    helper.assertTrue(!PortalBridge.hasPair(connId)
+                                    && PortalBridge.taggedPortalCount(helper.getLevel(), connId) == 0,
+                            "second server-stopping call must be an idempotent no-op");
+                    cleanupPair(helper, centerA, centerB);
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * (8) FIX-6 sweep-even-when-disabled: seed a fake stale
+     * {@code doomgate:}-tagged global portal, set {@code ipBridgeEnabled=false}
+     * only for the synchronous startup hook call, and assert
+     * {@link PortalBridge#onServerStarted} still sweeps it. Runs after every
+     * other suite (~t430) because startup reconciliation is global.
+     */
+    @GameTest(template = "empty", timeoutTicks = 1200)
+    public static void ip_bridge_startup_sweep_runs_when_disabled(GameTestHelper helper) {
+        helper.startSequence()
+                .thenIdle(430)
+                .thenExecute(() -> {
+                    assertIpPresent(helper);
+                    helper.assertTrue(PortalBridge.addTaggedPortalForTest(helper.getLevel(), "doomgate:stale-test"),
+                            "test fixture should add a stale doomgate-tagged global portal");
+                    helper.assertTrue(PortalBridge.taggedPortalCount(helper.getLevel()) >= 1,
+                            "stale tagged portal should be present before disabled sweep");
+
+                    Boolean previousIp = null;
+                    try {
+                        previousIp = DoomgateConfig.IP_BRIDGE_ENABLED.get();
+                        DoomgateConfig.IP_BRIDGE_ENABLED.set(false);
+                        helper.assertTrue(!Boolean.TRUE.equals(DoomgateConfig.IP_BRIDGE_ENABLED.get()),
+                                "ipBridgeEnabled holder should read false during disabled sweep");
+                        PortalBridge.onServerStarted(new ServerStartedEvent(helper.getLevel().getServer()));
+                    } finally {
+                        if (previousIp != null) {
+                            try {
+                                DoomgateConfig.IP_BRIDGE_ENABLED.set(previousIp);
+                            } catch (RuntimeException ignored) {
+                                // best-effort restore; set() without save() never touches the file
+                            }
+                        }
+                    }
+                    helper.assertTrue(PortalBridge.taggedPortalCount(helper.getLevel()) == 0,
+                            "startup sweep must remove stale doomgate-tagged portals even with "
+                                    + "ipBridgeEnabled=false, remaining="
+                                    + PortalBridge.taggedPortalCount(helper.getLevel()));
                 })
                 .thenSucceed();
     }
