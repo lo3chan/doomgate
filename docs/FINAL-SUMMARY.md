@@ -366,17 +366,21 @@ an operator action (§8d), not done.**
 
 ## 7. Repo states (heads at write time)
 
-Snapshot at write time 2026-12-26 23:45 UTC (`git fetch origin` then
-`git log -1` and `git rev-list --count` per repo); heads below are a
-point-in-time snapshot and may move with parallel agents. `vanilla-stargate`
-is a moving target (parallel review/correction agents active); this fix
-commit lands on top of the vanilla head below, adding one pending push.
+Snapshot at write time 2026-12-26 23:53 UTC (`git fetch origin` then
+`git log -1` and `git rev-list --left-right --count origin/main...HEAD` per
+repo); heads below are a point-in-time snapshot and may move with parallel
+agents. `vanilla-stargate` is a moving target (parallel review/correction
+agents active); this fix commit lands on top of the vanilla head below, adding
+one pending push.
 
 | Repo | HEAD at write time | Subject | Ahead/behind vs `origin/main` |
 |---|---|---|---|
-| `vanilla-stargate` (`lo3chan/doomgate`) | `ebf726aba531eca99e55ad491b06c628dcf6017c` | `[docs][deepseek-flash] Accuracy review of FINAL-SUMMARY 5bde9e1` | **37 ahead / 0 behind** (unpushed; +1 for this fix commit = 38 pending batch push) |
-| `aeroscapes-server` (`lo3chan/aeroscapes-server`) | `df8fbf62a12f326322f19a06d291d6922d856bfd` | `[tune] Runbook §3a: record IP-best commit 4c9fe0e` | 0 / 0 (pushed, clean; IP-best `4c9fe0e` included) |
+| `vanilla-stargate` (`lo3chan/doomgate`) | `f3f27e4b0da9a3ec9b224760eb36b8580eaf164d` | `[docs][hy4.1-flash] Audit FINAL-SUMMARY pending actions completeness` | **47 ahead / 0 behind** (unpushed; +1 for this fix commit = 48 pending batch push) |
+| `aeroscapes-server` (`lo3chan/aeroscapes-server`) | `ff96f40bd2f38d1d149eebfd292aca2e70a446bd` | `[tune] Runbook §3a: Step 2 body past-tense after repo-applied IP fix` | 0 / 0 (pushed, clean; IP-best `4c9fe0e` included) |
 | `doomgate-sj` (`lo3chan/doomgate-sj`) | `3084a02ab33351e27e0ee543a3f8c069659cdd1e` | `[port-4] Prune orphaned naquadah/trinium/planet assets + dead lang keys (post-strip cleanup)` | 0 / 0 (pushed, clean) |
+
+Caveat: these are write-time snapshots only; re-run `git fetch origin` +
+`git log -1` on each repo immediately before any push/deploy decision.
 
 Notes (from `docs/REPO-STATE.md`, re-verified heads above): aeroscapes LFS
 202/202 files materialized with sha256 == LFS oid (zero mismatches);
@@ -390,10 +394,11 @@ Notes (from `docs/REPO-STATE.md`, re-verified heads above): aeroscapes LFS
 All items below are **USER-MANUAL / operator** and outstanding at write time.
 
 a. **Deploy repo → live per `docs/DEPLOY-CHECKLIST.md`** (host `itso`):
-   **precondition: aeroscapes IP-best commit pushed** — `4c9fe0e`
+   **precondition DONE ✓:** aeroscapes IP-best commit `4c9fe0e`
    (`enableImmPtlChunkLoading=false`, `maxPortalLayer` 5→2; runbook alignment
-   `df8fbf6`) verified pushed at write time (aeroscapes HEAD `df8fbf6`,
-   0 ahead / 0 behind); then pull `aeroscapes-server` + `git lfs pull`;
+   `df8fbf6`, body past-tense `ff96f40`) is pushed — verified at write time
+   (aeroscapes HEAD `ff96f40`, 0 ahead / 0 behind); then pull
+   `aeroscapes-server` + `git lfs pull` and **record the deployed head sha**;
    0 players, `save-all flush`;
    pre-tune backup of mods/config/defaultconfigs/global_packs/
    resourcepacks/scripts/host-pack/properties **and both worlds**
@@ -403,13 +408,19 @@ a. **Deploy repo → live per `docs/DEPLOY-CHECKLIST.md`** (host `itso`):
    `priority=1500`, FFAPI; no Waystones/Towers/DnT/Sable 2.0.6),
    `/data/config` (301 tuned files), `/data/defaultconfigs`,
    `/data/global_packs` (191), 4 `zzz_fix_*.zip`, `user_jvm_args.txt`,
-   automodpack JSONs; key-by-key `server.properties` merge preserving the
-   real `rcon.password`; **host-pack copy before restart**
+   automodpack JSONs, `/data/logs` exists; key-by-key `server.properties`
+   merge preserving the real `rcon.password`; **host-pack copy before restart**
    (`client/config/entityculling.json` + Sodium 0.8.15 into
    `/data/automodpack/host-modpack/main/`, stale 0.8.13/2.0.6 removed);
    clean restart; run the §4.2 log greps (Done, `iPortal Config Applied`,
    no mixin/FATAL, no space-location binding errors, recipe count, ≤7
-   baseline ERROR signatures) and §4.3 manifest checks.
+   baseline ERROR signatures, 0 `doomgate:iris_block` warnings) and §4.3
+   manifest checks.
+   **Deploy rollback rule understood:** full rollback = mods + config + worlds
+   together; keeping the current world ⇒ keep the Doomgate 1.0.0 jar (never
+   remove the mod while clean gates are placed); Btrfs snapshot covers
+   `aeroscapes_world` only, so `aeroscapes_skyworld` and any other loaded world
+   must be restored from the §1 file backup.
 b. **Prism stale-jar deletion + nested-contraption visual test:** with the
    game closed, delete stale `sable-neoforge-1.21.1-2.0.6.jar` and
    `sodium-neoforge-0.8.13+mc1.21.1.jar` from the Prism instance `mods/`
@@ -419,34 +430,68 @@ b. **Prism stale-jar deletion + nested-contraption visual test:** with the
    contraption on a Sable sub-level (single vs two sub-levels) and confirm
    nested parts rotate/animate; if not, isolate Flywheel backend
    (`/flywheel backend flywheel:off|indirect|instanced`) and Sodium
-   "Animate Only Visible Textures" off. Also do the Doomgate dial smoke
-   (`docs/DEPLOY-CHECKLIST.md` §4.4).
+   "Animate Only Visible Textures" off; set Prism heap 6144 MiB max /
+   2048 MiB min (hygiene only, not a crash cause). Also do the Doomgate dial
+   smoke (`docs/DEPLOY-CHECKLIST.md` §4.4).
 c. **Doomgate-SJ `USER-SMOKE.md` in-game pass:** fresh world, install only
    the fork jar (`ede41ee6…`, one gate mod only), build gates A/B, dial
    A→B and B→A with travel both ways, error-feedback cases, disconnect
    (dialing-side), iris and transporter checks, break cleanup, commands
    smoke, and the EMI Crystallizer check — filling the §9 report table and
-   sending `logs/latest.log` (`docs/USER-SMOKE.md`). Not yet run in any form.
+   sending `logs/latest.log` (`docs/USER-SMOKE.md`). Setup details: fresh
+   world in creative with cheats/operator, confirm freshly generated
+   `config/doomgate-common.toml` defaults (`disable_energy_requirements=true`,
+   `generate_random_solar_systems=true`), `/give` the gate parts
+   (`classic_stargate_ring_block` 14, `classic_stargate_chevron_block` 9,
+   `classic_stargate_base_block` 1, `classic_dhd` 1); verify first-gate-pair
+   cost ≈465 direct items / 27 diamonds. Not yet run in any form.
 d. **Maintenance-window telemetry steps (`OPS-RUNBOOK.md` §3a, steps 0–9,
    one variable per restart):** step 0 backup/baseline + deploy GC args
    (`4fb8318`) and verify fresh `/data/logs/gc.log*`; step 1 container
    limit 8.6→12 GB in Portainer stack 125 (heap stays 6 GB; only if ≥~4 GB
-   host RAM free); **step 2 IP flag test (repo-applied best-attempt —
-   `config/immersive_portals.json`: `enableImmPtlChunkLoading=false`,
-   `serverSideNormalChunkLoading=true`, `maxPortalLayer` 5→2; applied
-   2026-12-26 in aeroscapes `4c9fe0e`, pushed; sandbox-boot-verified,
-   effective on next deploy+restart):** deploy those repo values live,
-   restart, 30–60 min with portal matrix (OW↔Nether, OW↔Aether, both
-   directions) + fresh exploration, measure `ImmPtlChunkTickets`/min vs
-   ~25/min baseline — the live portal round-trip test is pending;
+   host RAM free); **step 2 IP flag test (repo-applied best-attempt, §6):**
+   deploy the repo values (`4c9fe0e`; `enableImmPtlChunkLoading=false`,
+   `serverSideNormalChunkLoading=true`, `maxPortalLayer` 5→2) live, restart,
+   30–60 min with portal matrix (OW↔Nether, OW↔Aether, both directions) +
+   fresh exploration, measure `ImmPtlChunkTickets`/min vs ~25/min baseline —
+   the live portal round-trip test is pending;
    **rollback = restore BOTH values** (`enableImmPtlChunkLoading=true`,
    `maxPortalLayer=5`) if portals broken even if errors drop, per `OPS-RUNBOOK.md`
    §3a steps 2 and 7;
    **step 3 C2ME jar park A/B only if needed** (rows unchanged after
    step 2), then steps 4–9 as written in §3a.
+   **Portainer live-only edits (stack 125 on `itso`; repo has no compose/stack
+   files):** only the container memory limit (step 1: 8.6→12 GB) and
+   env-forced `VIEW_DISTANCE` (step 6: 12→10) / `SPAWN_PROTECTION` (0→16) are
+   editable live; editing repo `server.properties.example` does nothing live,
+   and `VIEW_DISTANCE=12`/`SPAWN_PROTECTION=0` are re-written from container
+   env every boot. Decide the `VIEW_DISTANCE` 12→10 and `SPAWN_PROTECTION`
+   0→16 gameplay tradeoff (telemetry §10 item 5; operator's call).
+   **Optional 900 s Spark profile** during a heavy/stalling exploration window
+   (`rcon-cli "spark profiler --timeout 900"`; OPS-RUNBOOK §3a step 2;
+   telemetry §10 item 4 — the last profile window was lag-free) to capture
+   `Can't keep up` stall attribution. **Helper-as-root guard:** future helper
+   writes to `/data` must run as uid 1000 or `find /data -user root -exec chown
+   1000:1000 {} +` afterwards (250,012 root-owned files incident; verify
+   `find /data -maxdepth 2 -user root`).
 e. **Optional / undecided:** (i) tag a `doomgate-sj` GitHub release
    (none exists; undecided); (ii) bump the fork version off
-   `0.6.57-doomgate1` (jar name at `3084a02`; undecided).
+   `0.6.57-doomgate1` (`doomgate-1.21.1-0.6.57-doomgate1.jar` at HEAD
+   `3084a02`; undecided).
+f. **Fork-vs-clean-room deployment decision (`docs/FORK-DEPLOY.md`, commit
+   `eef8470`):** before any swap, census the live world for placed
+   `doomgate:gate_block`/`chevron_block`/`dhd_block`, stored clean item stacks,
+   and `data/doomgate.dat` gate records; choose (a) swap
+   `doomgate-1.21.1-1.0.0.jar` → `doomgate-1.21.1-0.6.57-doomgate1.jar` only if
+   census = 0, or (b) keep clean-room live and trial the fork in a fresh world
+   (also an MIT vs CC BY-NC-SA-4.0 license decision). Zero registry overlap:
+   swapping with clean gates present **destroys** them (blocks/BEs are
+   unregistered under the fork, `data/doomgate.dat` becomes an inert orphan —
+   gates vanish, not convert); if swapping with clean gates present, follow
+   the 7-step migration (backup, catalogue, dismantle/accept loss, swap both
+   server and client jars and park clean config templates, test-boot a world
+   copy, announce address reset, rollback); never remove the Doomgate 1.0.0
+   jar with placed gates.
 
 ---
 
