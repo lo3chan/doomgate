@@ -161,19 +161,24 @@ static long mix(long h, long v) { return (h ^ v) * FNV_PRIME; }
 
 static long seed(ResourceLocation dim, BlockPos centerBlock) {
     long h = FNV_OFFSET;
-    h = mix(h, dim.getNamespace().hashCode());   // String.hashCode is JLS-specified/stable
+    h = mix(h, dim.getNamespace().hashCode());   // String.hashCode: Javadoc-specified/stable (E4)
     h = mix(h, dim.getPath().hashCode());
     h = mix(h, centerBlock.getX());
     h = mix(h, centerBlock.getY());
     h = mix(h, centerBlock.getZ());
     return h;
 }
+// E3: shipped codec is pure Java (zero MC imports) with primitive adapter:
+//   static long seed(String dimNamespace, String dimPath, int x, int y, int z);
+//   static RuneAddress encode(String dimNamespace, String dimPath, int x, int y, int z);
+// Wave-4b adapters derive primitives via dim.location().getNamespace()/getPath() + BlockPos.
 
 static int[] encode(ResourceLocation dim, BlockPos centerBlock) {  // returns int[7]
-    Random r = new Random(seed(dim, centerBlock));                  // specified 48-bit LCG
+    Random r = new Random(seed(dim, centerBlock));                  // Javadoc-specified 48-bit LCG (E4)
     int[] runes = new int[7];
     for (int i = 0; i < 6; i++) {
         int c;
+        // E5: contains(runes,i,c) means: exists j in [0,i) with runes[j]==c (prior slots only)
         do { c = r.nextInt(36) + 1; } while (contains(runes, i, c)); // rejection sampling
         runes[i] = c;
     }
@@ -181,17 +186,37 @@ static int[] encode(ResourceLocation dim, BlockPos centerBlock) {  // returns in
     return runes;
 }
 
-static boolean parse(String s, int[] out) {  // 7 tokens, 0..36, last == 0
+static boolean parse(String s, int[] out) {  // 7 tokens: first six 1..36 (dup OK at syntactic layer), last == 0 (E1)
+    // E6: s==null || out==null || out.length<7 -> false; on false leave out untouched;
+    //     on true write exactly out[0..6]. Integer.parseInt tolerates +/-leading zeros here;
+    //     only strict RuneAddress.parse (canonical inverse of toString) rejects them.
     String[] t = s.split("-", -1);
     if (t.length != 7) return false;
     for (int i = 0; i < 7; i++) {
         int v;
         try { v = Integer.parseInt(t[i]); } catch (NumberFormatException e) { return false; }
-        if (v < 1 || v > 36 || (i == 6 && v != 0)) return false;
+        if (i < 6 ? (v < 1 || v > 36) : (v != 0)) return false;   // E1 fix (was: v<1||v>36||(i==6&&v!=0))
         out[i] = v;
     }
-    return true;                                // duplicate non-PoO runes: parse OK, never match a real gate
+    return true;   // SYNTACTIC layer only (E2): duplicates parse OK — caller MUST gate with
+                   // isValid(out)/registry lookup so duplicate dial input fails per §6.4
+                   // ("No gate answers that address."). Never sort/dedup dialed input.
 }
+
+static boolean isValid(int[] runes) {          // §6.1 invariant for real-gate-shaped values (E2)
+    if (runes == null || runes.length != 7 || runes[6] != 0) return false;
+    boolean[] seen = new boolean[37];
+    for (int i = 0; i < 6; i++) {
+        int v = runes[i];
+        if (v < 1 || v > 36 || seen[v]) return false;
+        seen[v] = true;
+    }
+    return true;
+}
+// Golden vectors (E7, independently derived from this pseudocode — spec contract):
+//   seed("minecraft","overworld",0,64,0)       = -2910932091394540090L
+//   encode("minecraft","overworld",0,64,0)     = "8-29-27-10-3-1-0"
+//   encode("minecraft","overworld",100,64,-200)= "9-18-16-35-6-19-0"
 ```
 
 ### 6.3 Collision bound (recomputed for chosen scheme)
@@ -373,7 +398,7 @@ After 12-tick kawoosh: on **both** portals `setTeleportable(true)`, then `remove
 - Each accepted rune lights the matching socket + chime `block.amethyst_block.chime` pitch `0.8 + 0.12·k`; server-authoritative validation of every GUI packet (rune indices 0..36 only); client flags ignored. Failure messages from THEME.md §3 verbatim.
 - Redstone falling edge on DHD closes an OPEN connection; breaking DHD closes its bound gate.
 
-## 13. Config table (KEEP existing `CommonConfig.java` fields exactly)
+## 13. Config table (KEEP existing `DoomgateConfig.java` fields exactly)
 
 | Field | Type | Default | Range | Purpose |
 |---|---|---|---|---|
@@ -397,7 +422,7 @@ Root package `io.github.lo3chan.doomgate`; `build.gradle` already configures `un
 
 | Wave | Files / classes | Gate |
 |---|---|---|
-| **2 scaffold (DONE)** | `DoomgateMod.java`, `CommonConfig.java`, `gradle.properties`, `build.gradle`, `META-INF/neoforge.mods.toml` | `./gradlew build` green |
+| **2 scaffold (DONE)** | `DoomgateMod.java`, `DoomgateConfig.java`, `gradle.properties`, `build.gradle`, `META-INF/neoforge.mods.toml` | `./gradlew build` green |
 | **3 geometry + blocks** | `geometry/GateGeometry.java` (60 offsets, 9 sockets, frame), `multiblock/GateDetector.java`, `block/GateBlock.java`, `block/ChevronBlock.java`, `blockentity/GateBlockEntity.java`, `init/ModBlocks.java`, `init/ModBlockEntities.java`, `init/ModCreativeTabs.java` | JUnit `GateGeometryTest`, `RingLayoutTest`; GameTests ring valid/invalid |
 | **4 codec + state + SavedData** | `address/RuneAddress.java`, `address/AddressCodec.java`, `stargate/GateState.java`, `stargate/ConnectionManager.java`, `stargate/GateLifecycle.java`, `network/DoomgateSavedData.java` | JUnit `AddressCodecTest` (determinism, collision audit); SavedData reload GameTest |
 | **5 Doom Dialer** | `block/DoomDialerBlock.java`, `blockentity/DoomDialerBlockEntity.java`, `menu/DoomDialerMenu.java`, `client/screen/DoomDialerScreen.java`, `network/DialerPackets.java`, `dialing/DialingSequence.java`, `init/ModMenuTypes.java` | Dialer link, local readout, dial/close/timeout GameTests |
