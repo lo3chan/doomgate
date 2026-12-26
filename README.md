@@ -49,6 +49,8 @@ All recipes are shaped in a 3×3 grid using vanilla items only. Key: `I` = iron 
 
 ## How to build a Doomgate Ring
 
+![Doomgate ring placement](docs/doomgate-ring.png)
+
 1. **Craft the blocks** from the recipes above: 13 batches of Doomgate Ring Blocks (52 blocks; you will place 51), 9 Rune Locksockets, and 1 Doom Dialer.
 2. **Choose a vertical plane** facing one of NORTH / SOUTH / EAST / WEST. The gate's `FACING` is the direction the horizon looks outward; every ring and locksocket block in the structure must be rotated to that same facing.
 3. **Lay the 11×11 annulus** relative to the aperture center `(0,0)`: band cells are the 60 integer offsets with `3.5 < hypot(u,v) <= 5.5`, leaving a 37-cell open circular aperture (`hypot(u,v) <= 3.5`, row widths 3, 5, 7, 7, 7, 5, 3). Keep the aperture free of solid blocks. The bottom-center band cell `(0,-5)` is the **master cell** and needs a solid block underneath it (a plinth or terrain).
