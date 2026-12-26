@@ -43,8 +43,8 @@ grep -ho 'tests="[0-9]*"' build/test-results/test/TEST-*.xml
 ```
 
 **Current known counts (re-derive at release time — volatile as fix commits/untracked WIP land):**
-- **JUnit:** 10 `*Test.java` files / **84 `@Test` annotations** as of `6ba92c0` (includes `client/ghostpreview/GhostPreviewScoringTest.java` = 5 tests). `docs/TESTING.md` §1 still says 7 suites / 65 tests — stale; update it or rely on the XML count at release.
-- **GameTests:** **35 `@GameTest` methods** across 9 classes; latest `run/logs/latest.log` (2026-12-26 15:10) shows `35 GAME TESTS COMPLETE IN 7.223 s` and `All 35 required tests passed :)`. `docs/TESTING.md` §1 still says 31 — stale.
+- **JUnit (final v1.0.0 run):** 10 suites / **90 tests**, 0 failures (XML-verified; includes `GhostPreviewScoringTest` = 11, `SJFrameMathTest` = 12, `IpPairRegistryTest` = 2). `docs/TESTING.md` §1 updated to these counts for the release.
+- **GameTests (final v1.0.0 run):** **39 `@GameTest` methods** across 9 classes; `run/logs/latest.log` shows `39 GAME TESTS COMPLETE IN 7.743 s` and `All 39 required tests passed :)`. `docs/TESTING.md` §1 updated to these counts for the release.
 - **Textures/sounds drift:** `SoundGameTests` (wave 10b) and vanilla-asset sounds are in the tree, so `docs/TESTING.md` Group 7's "No sounds yet" line is also stale; fix TESTING.md before publishing if release notes link it.
 
 ### 1.2 Static grep gates
@@ -79,7 +79,7 @@ unzip -p build/libs/doomgate-1.21.1-1.0.0.jar META-INF/neoforge.mods.toml | grep
 unzip -l build/libs/doomgate-1.21.1-1.0.0.jar | tail -2
 ```
 
-Expected: `META-INF/neoforge.mods.toml`, 5 textures (`gate_block.png`, `chevron_block.png`, `iris_block.png`, `event_horizon.png`, `dhd_block.png`), `assets/doomgate/lang/en_us.json`; `version="1.0.0"`; ~174 entries current. `iris_block.png` being present is expected data drift — the block is not registered by design (TESTING Group 7).
+Expected: `META-INF/neoforge.mods.toml`, 5 textures (`gate_block.png`, `chevron_block.png`, `iris_block.png`, `event_horizon.png`, `dhd_block.png`), `assets/doomgate/lang/en_us.json`; `version="1.0.0"`; ~174 entries current. `iris_block.png` is an inert orphan texture only — the block is not registered and (post-FIX-8) no recipe/loot/tag/lang data ships for it (TESTING Group 7); no iris boot warnings are expected.
 
 Optional cleanup: `./gradlew clean build` drops stale ignored `build/libs/vanillagate-1.21.1-0.1.0*.jar` files that predate the rename (see `docs/REVIEW-wave2.md:42`).
 
@@ -231,7 +231,7 @@ Target: Portainer endpoint 9 → container `aeroscapes-server` (itzg/minecraft-s
    - `Doomgate IP startup reconciliation: closed ... loaded stale gate(s), discarded ..., swept ... orphan portal(s)` (IP 6.0.7-all is present on this server)
    - `Done (X.XXXs)! For help, type "help"` and no fatal/missing-dependency crash.
    - SJ bridge startup line is **not** expected here because `sgjourney` is not installed on aeroscapes (soft-dep absent is fine, no missing-class errors).
-   - Benign known noise: `Couldn't parse element ... doomgate:iris_block` / recipe parse error for `doomgate:iris_block` (unregistered iris block data drift, TESTING Group 7) — do not roll back for it.
+   - No `doomgate:iris_block` warnings are expected post-FIX-8 (dangling iris recipe/loot/tags deleted; only the inert texture remains, TESTING Group 7) — any such parse error is a regression, not benign noise.
 7. AutoModpack regenerates the host pack on start (`generateModpackOnStart=true`); a client connecting afterwards should receive the jar per `/mods/*.jar`. Check `/data/automodpack/host-modpack/main/automodpack-content.json` for the doomgate entry.
 
 ### 5.2 Rollback (read the WARN first)
@@ -349,7 +349,7 @@ grep -E "Doomgate config loaded|Doomgate core startup reconciliation|Doomgate IP
 - [ ] `Doomgate core startup reconciliation: closed 0 stale gate BE(s), discarded 0 persisted connection(s)` (or the real counts on a populated world)
 - [ ] `Doomgate IP startup reconciliation: closed ... swept 0 orphan portal(s)`
 - [ ] `Done (X.XXXs)! For help, type "help"` — no fatal crash-report, no missing/unsupported dependency, no missing-class errors (SJ absent is expected).
-- [ ] Only benign `doomgate:iris_block` recipe/loot parse warnings (expected V1 data drift), no `doomgate` error cascade.
+- [ ] No `doomgate:iris_block` recipe/loot/tag parse warnings (post-FIX-8 the dangling data is deleted), no `doomgate` error cascade.
 
 ### 7.3 First-dial smoke
 

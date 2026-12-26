@@ -4,7 +4,7 @@ Automated tests prove **server truth**; a real client proves **visual truth**. H
 
 ## 1. Automated coverage summary
 
-**JUnit 5 (`src/test/java`, pure Java / `./gradlew test`):** 7 suites, **65 tests**, all passing in the latest local result XMLs (`build/test-results/test/TEST-*.xml`, 2026-12-26 14:46).
+**JUnit 5 (`src/test/java`, pure Java / `./gradlew test`):** 10 suites, **90 tests**, all passing (0 failures) in the v1.0.0 release run result XMLs (`build/test-results/test/TEST-*.xml`, 2026-12-26).
 
 | Suite | Tests | What it proves |
 |---|---:|---|
@@ -15,21 +15,25 @@ Automated tests prove **server truth**; a real client proves **visual truth**. H
 | `travel.SweptCrossingTest` | 15 | Front/back crossings, 50 blocks/tick tunneling, aperture 3.25 boundary, 20-tick cooldown, exit 1.25 |
 | `travel.SableGuardTest` | 4 | Absent-Sable no-op, present-but-drifted fail-closed behavior |
 | `data.RecipeIntegrityTest` | 6 | All ingredients `minecraft:`, exact 207-item gate totals, no ore/weapon registrations |
+| `client.ghostpreview.GhostPreviewScoringTest` | 11 | Ghost-preview candidate inference and missing/misplaced cell classification (pure Java) |
+| `compat.sj.SJFrameMathTest` | 12 | SJ bridge frame geometry: portal diameter clamping, `R·forward/up/right` rotation, quaternion columns |
+| `stargate.IpPairRegistryTest` | 2 | Fail-safe IP pair-presence register/unregister/clear semantics for the fallback teleporter |
 
-**Headless GameTests (`src/main/java/.../gametest` and `.../stargate`, namespace `doomgate`, `template="empty"`):** **31 `@GameTest` methods**, all 31 passed in the latest `./gradlew runGameTestServer` (`run/logs/latest.log`: `31 GAME TESTS COMPLETE IN 4.025 s`, `All 31 required tests passed :)`).
+**Headless GameTests (`src/main/java/.../gametest` and `.../stargate`, namespace `doomgate`, `template="empty"`):** **39 `@GameTest` methods**, all 39 passed in the v1.0.0 release run `./gradlew runGameTestServer` (`run/logs/latest.log`: `39 GAME TESTS COMPLETE IN 7.743 s`, `All 39 required tests passed :)`).
 
 | Class | Count | Test names |
 |---|---:|---|
 | `DoomgateGameTests` | 1 | `placedBlockIsPresent` |
-| `RingGameTests` | 2 | `ringValidFormsAndRegisters`, `ringMissingOneBlockFails` |
+| `RingGameTests` | 3 | `ringValidFormsAndRegisters`, `ringMissingOneBlockFails`, `chevronEmitsLight` |
 | `GateLifecycleGameTests` | 5 | `formedRingRegistersAddress`, `breakingRingBlockUnregisters`, `beginDialOpensBothEnds`, `closeFromDestinationClosesBoth`, `dialUnknownAndSelfRejected` |
-| `DialerGameTests` | 8 | `dialer_links_within_4_blocks`, `dhd_local_address_matches_codec`, `dial_unknown_address_no_connection`, `dial_known_opens`, `dialer_binds_on_use_within_6`, `breaking_bound_dialer_closes_gate`, `dialer_timeout_status`, `extend_adds_time` |
+| `DialerGameTests` | 9 | `dialer_links_within_4_blocks`, `dhd_local_address_matches_codec`, `dial_unknown_address_no_connection`, `dial_known_opens`, `dialer_binds_on_use_within_6`, `breaking_bound_dialer_closes_gate`, `dialer_timeout_status`, `extend_adds_time`, `redstone_close_closes_gate` |
 | `FallbackTravelGameTests` | 9 | `fallbackPlayerCrossesFront`, `fallbackCrossesBackEntry`, `fallbackVelocityAndYawTransform`, `fallbackCooldownPreventsPingpong`, `fallbackItemCrosses`, `fallbackApertureBlockedNoTeleport`, `fallbackExternalTeleportNoFalseCross`, `fallbackFastCross50PerTick`, `fallbackWideEntityCentreCrossing` |
-| `IPBridgeGameTests` | 3 | `ip_bridge_creates_pair_on_open`, `ip_bridge_entity_crosses_seamlessly`, `ip_bridge_teardown_removes_pair_and_loader` |
+| `IPBridgeGameTests` | 8 | `ip_bridge_creates_pair_on_open`, `ip_bridge_entity_crosses_seamlessly`, `ip_bridge_teardown_removes_pair_and_loader`, `ip_frame_rotation_quaternion_hand_checks`, `ip_bridge_entity_crosses_same_facing`, `ip_bridge_entity_crosses_reverse_direction`, `ip_bridge_server_stopping_tears_down_pairs`, `ip_bridge_startup_sweep_runs_when_disabled` |
+| `SoundGameTests` | 1 | `soundEventsRegisteredAndTickerSurvivesTransitions` |
 | `StargatePersistenceGameTests` | 2 | `saveddataPersistsGatesAndDirectory`, `gateStateTransitionsMatchSpec` |
 | `StartupResetGameTests` | 1 | `startupResetClosesOpenGatesAndClearsConnections` |
 
-Latest agent review runs recorded **62/62 JUnit and 24 GameTests** (`docs/REVIEW-dialer.md` §2.4, `docs/REVIEW-teleporter.md` §6); the three fix commits after those reviews expanded `SableGuardTest` (+3) and the GameTest suites (+7) to the counts above.
+Older agent review runs recorded **62/62 JUnit and 24 GameTests** (`docs/REVIEW-dialer.md` §2.4, `docs/REVIEW-teleporter.md` §6); subsequent fix waves expanded coverage to the v1.0.0 release-run counts above (**90 JUnit / 39 GameTests**, 2026-12-26).
 
 **Harness caveats (from `docs/GAMETEST-HARNESS.md`, `docs/REVIEW-dialer.md` §2.4, `docs/REVIEW-teleporter.md` §5):**
 - GameTests must live in `src/main/java` under `@GameTestHolder("doomgate")`; `runGameTestServer` only loads the main source set, and `neoforge.enabledGameTestNamespaces=doomgate` must stay aligned.
@@ -111,10 +115,10 @@ Latest agent review runs recorded **62/62 JUnit and 24 GameTests** (`docs/REVIEW
 
 ### Group 7 — Known limitations (verify documented behavior, do not treat as bugs)
 
-- [ ] **No sounds yet:** `grep -rn "SoundEvent\|playSound" src` returns zero matches. Expected: no custom portal/dial chimes or hiss in this build; no missing-sound log spam.
+- [ ] **Vanilla-asset sounds:** five `SoundEvent`s (`kawoosh`, `gate_chime`, `gate_close`, `rune_lock`, `dial_error`) map to vanilla sound events (no custom `.ogg`); covered by `SoundGameTests`. Expected: dial/kawoosh/close/rune/error cues play via `GateSoundTicker`; no missing-sound log spam.
 - [ ] **Wide entities:** crossing is tested on the root's position point (feet center) inside radius 3.25, not the AABB. Expected: an iron golem (1.4 wide) or ravager (1.95) triggers only when its center crosses; edges may clip ring blocks near the aperture rim, while the exit anti-suffocation test still uses the full AABB (`fallbackWideEntityCentreCrossing` asserts this).
 - [ ] **Fallback movers faster than 64 blocks/tick:** `MAX_STEP = 64` bounds the fast-crossing prefilter. Expected: up to 64 blocks/tick (core tested at 50) crosses; faster movers may tunnel undetected.
 - [ ] **Passenger camera yaw on fallback:** root vehicle rotations change, passenger yaws are not rotated; cross-dimension generic `Entity.teleportTo` / `ServerPlayer.teleportTo` unrides passengers. Expected: same-dim rider stays seated with a possible one-tick view snap; cross-dim vehicle drops passengers (documented deferral).
-- [ ] **Ghost preview not implemented:** SPEC §5.4/§15 calls for a translucent client overlay while holding a ring block; `client/GhostPreviewRenderer.java` does not exist. Expected: incomplete rings show the server `INVALID` diagnostic (first failing cell) instead of a ghost overlay.
+- [ ] **Ghost preview (client):** while holding a ring/locksocket block, a translucent overlay shows the best-matching ring candidates (missing/misplaced cells outlined; tied candidates suppressed). Expected: incomplete rings also show the server `INVALID` diagnostic (first failing cell); preview is client-only scoring over the same detector geometry.
 - [ ] **Iris stretch cut:** `doomgate:iris_block` is cut from V1 (SPEC §17 first cut) and is not registered; no recipe, loot table, block tag, or lang key ships for it (the texture remains as an inert future asset). Expected: no iris block in creative tab or crafting output, and no `Unknown registry key ... doomgate:iris_block` boot log errors.
 - [ ] **Sable exit hull blindness & guard fail-closed:** anti-suffocation cannot see pose-projected ship blocks, and if Sable is loaded with a drifted reflective API `SableGuard` treats all entities as ship-associated. Expected: fallback crossings are skipped (no wrong-space teleport) rather than corrupting plot entities; log shows the guard state under `debugLogging=true`.
