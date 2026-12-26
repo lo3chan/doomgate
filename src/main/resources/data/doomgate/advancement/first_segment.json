@@ -1,0 +1,37 @@
+{
+  "display": {
+    "icon": {
+      "count": 1,
+      "id": "doomgate:gate_block"
+    },
+    "title": {
+      "translate": "advancement.doomgate.first_segment.title"
+    },
+    "description": {
+      "translate": "advancement.doomgate.first_segment.description"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "place_gate_block": {
+      "trigger": "minecraft:placed_block",
+      "conditions": {
+        "location": [
+          {
+            "condition": "minecraft:block_state_property",
+            "block": "doomgate:gate_block"
+          }
+        ]
+      }
+    }
+  },
+  "requirements": [
+    [
+      "place_gate_block"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

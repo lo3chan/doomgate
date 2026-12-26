@@ -1,5 +1,18 @@
 {
   "itemGroup.doomgate": "Doomgate",
   "block.doomgate.gate_block": "Doomgate Ring Block",
-  "block.doomgate.chevron_block": "Rune Locksocket"
+  "block.doomgate.chevron_block": "Rune Locksocket",
+  "block.doomgate.dhd_block": "Doom Dialer",
+  "block.doomgate.iris_block": "Doomgate Iris Block",
+  "gui.doomgate.dialer.title": "Doom Dialer",
+  "advancement.doomgate.first_segment.title": "A Fraction of Iron",
+  "advancement.doomgate.first_segment.description": "The first ring block is laid before the monarch's eye.",
+  "advancement.doomgate.ring_crowned.title": "The Ring Is Crowned",
+  "advancement.doomgate.ring_crowned.description": "Ring and locksockets align; the threshold answers.",
+  "advancement.doomgate.first_dial.title": "Speak the Rune",
+  "advancement.doomgate.first_dial.description": "Seven runes are spoken, and green fire stirs.",
+  "advancement.doomgate.first_travel.title": "Cross the Threshold",
+  "advancement.doomgate.first_travel.description": "His majesty steps through arcane fire and emerges unscathed.",
+  "advancement.doomgate.two_gates.title": "Two Domains, One Decree",
+  "advancement.doomgate.two_gates.description": "Two gates acknowledge one crown; distance yields."
 }
