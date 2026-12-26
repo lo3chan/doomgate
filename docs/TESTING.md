@@ -88,10 +88,14 @@ Latest agent review runs recorded **62/62 JUnit and 24 GameTests** (`docs/REVIEW
 
 ### Group 5 — Stargate Journey compatibility (Wave 9, isolated `compat/sj`)
 
-*Status at doc creation: Wave 9 compatibility was landing in parallel (`compat/sj/` in progress). If the bridge is not present in your build, treat these as future / expected-on-landing items.*
+*Topology: the bridge pairs **SJ gate ↔ SJ gate** connections with invisible IP global-portal pairs — it listens for SJ `StargateConnectionEvent.Establish/Terminate`, and for each SJ connection creates an IP pair between that connection's dialing and dialed SJ gates (`compat/sj/SJPortalBridge.java`). It does **not** pair a Doomgate Ring with an SJ gate. Doomgate's own gates remain standalone.*
 
-- [ ] With SJ 0.6.56+ and IP 6.0.7 installed: dial a Doomgate Ring to an SJ gate (and vice versa) and walk through. Expected: connection establishes via the isolated SJ listener, traversal works in both directions with no core classloading of SJ types, teardown releases both ends.
-- [ ] Boot with SJ + JEI + Mekanism + CC:Tweaked (and without IP). Expected: no startup crash, no missing-class errors when SJ or IP is absent, Doomgate fallback still works standalone.
+> **⚠ `CREATIVE_ONLY` return-trip warning (SJ 0.6.56 default):** SJ ships `config/sgjourney-common.toml` with `[server] two_way_wormholes = "CREATIVE_ONLY"` and `reverse_wormhole_kills = true`. On the dialed gate, a non-creative traveller walking back into the wormhole bypasses `StargateEvent.WormholeTravel` entirely and goes straight to `handleReverseWormhole`, which kills `LivingEntity` with `Float.MAX_VALUE` damage if SJ's candidate scan wins the tick race before IP transports the entity — there is no cancellable event for the bridge to suppress. For the manual test, either **set `two_way_wormholes = "ENABLED"`** in `config/sgjourney-common.toml` or **test return travel in creative mode**.
+
+- [ ] With SJ 0.6.56+ and IP 6.0.7 installed, dial two **SJ** gates (same-dimension and cross-dimension) and walk through front and back in both directions. Expected: connection establishes via the isolated SJ listener, the invisible IP pair mirrors the SJ aperture, traversal is seamless both ways with correct exit facing/velocity on perpendicular gate orientations, and teardown releases both ends with no core classloading of SJ types.
+- [ ] Kawoosh/iris/teardown/restart cases: before the SJ kawoosh completes, the horizon is solid (not teleportable); a closed SJ iris disables the IP pair; breaking/closing mid-traversal removes both portals synchronously with no dupes; a server restart with an open SJ connection re-pairs it via tick discovery (SJ does not re-fire Establish on restore).
+- [ ] With `ipBridgeEnabled=false` (or IP absent): SJ gates behave exactly as SJ-only (native transport); with SJ absent: no startup crash or missing-class errors, Doomgate fallback works standalone.
+- [ ] Boot with SJ + JEI + Mekanism + CC:Tweaked (and without IP). Expected: no startup crash, no missing-class errors when SJ or IP is absent.
 
 ### Group 6 — Server-specific: `aeroscapes-server` stack
 

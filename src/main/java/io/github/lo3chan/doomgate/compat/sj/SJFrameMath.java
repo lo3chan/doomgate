@@ -229,6 +229,72 @@ public final class SJFrameMath {
                 matrix9[6] * v.x() + matrix9[7] * v.y() + matrix9[8] * v.z());
     }
 
+    /**
+     * Quaternion {@code {x, y, z, w}} of a row-major 3×3 rotation matrix.
+     *
+     * <p>Matches Immersive Portals'
+     * {@code DQuaternion.matrixToQuaternion(Vec3 x, Vec3 y, Vec3 z)}
+     * exactly ({@code qouteall/q_misc_util/my_util/DQuaternion.java:364-414}):
+     * despite its source comment calling the arguments "the 3 rows", that
+     * implementation reads them as the matrix <b>columns</b> — {@code x} is
+     * column 0, {@code y} column 1, {@code z} column 2 ({@code m12=z.y},
+     * {@code m21=y.z}, {@code m02=z.x}, {@code m20=x.z}, …). Reading the
+     * standard row-major entries {@code m[row][col]} here is therefore
+     * equivalent to passing {@code (R·e_x, R·e_y, R·e_z)} as columns.
+     * Feeding R's <i>rows</i> as columns encodes {@code Rᵀ = R⁻¹}: invisible
+     * for symmetric same/opposite facings but a 180° yaw error for every
+     * perpendicular pair (REVIEW-sjcompat CRITICAL).
+     */
+    public static double[] rotationQuaternion(double[] matrix9) {
+        Objects.requireNonNull(matrix9, "matrix9");
+        if (matrix9.length != 9) {
+            throw new IllegalArgumentException("matrix9 must have length 9, got " + matrix9.length);
+        }
+        // Standard row/column labels of the row-major matrix R, which are also
+        // exactly what DQuaternion's column-based parameter reads produce.
+        double m00 = matrix9[0];
+        double m01 = matrix9[1];
+        double m02 = matrix9[2];
+        double m10 = matrix9[3];
+        double m11 = matrix9[4];
+        double m12 = matrix9[5];
+        double m20 = matrix9[6];
+        double m21 = matrix9[7];
+        double m22 = matrix9[8];
+        double tr = m00 + m11 + m22;
+        double qx;
+        double qy;
+        double qz;
+        double qw;
+        // Same branch order as DQuaternion.matrixToQuaternion.
+        if (tr > 0) {
+            double s = Math.sqrt(tr + 1.0) * 2;
+            qw = 0.25 * s;
+            qx = (m21 - m12) / s;
+            qy = (m02 - m20) / s;
+            qz = (m10 - m01) / s;
+        } else if (m00 > m11 && m00 > m22) {
+            double s = Math.sqrt(1.0 + m00 - m11 - m22) * 2;
+            qw = (m21 - m12) / s;
+            qx = 0.25 * s;
+            qy = (m01 + m10) / s;
+            qz = (m02 + m20) / s;
+        } else if (m11 > m22) {
+            double s = Math.sqrt(1.0 + m11 - m00 - m22) * 2;
+            qw = (m02 - m20) / s;
+            qx = (m01 + m10) / s;
+            qy = 0.25 * s;
+            qz = (m12 + m21) / s;
+        } else {
+            double s = Math.sqrt(1.0 + m22 - m00 - m11) * 2;
+            qw = (m10 - m01) / s;
+            qx = (m02 + m20) / s;
+            qy = (m12 + m21) / s;
+            qz = 0.25 * s;
+        }
+        return new double[] {qx, qy, qz, qw};
+    }
+
     /** Determinant of a row-major 3×3 matrix (+1 for every {@link #rotationMatrix9} output). */
     public static double determinant(double[] m) {
         Objects.requireNonNull(m, "m");

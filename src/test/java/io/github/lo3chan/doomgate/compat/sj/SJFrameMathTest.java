@@ -14,8 +14,9 @@ import org.junit.jupiter.api.Test;
  * portal diameter clamping, the frame rotation
  * {@code R·srcForward = −dstForward}, {@code R·srcUp = dstUp},
  * {@code R·srcRight = −dstRight} (det +1) for axis-aligned and non-vertical
- * SJ frames, frame validation, and the wormhole-open predicate over SJ tick
- * counters. Frames use SJ's convention: right = forward × up
+ * SJ frames, the {@code DQuaternion}-convention quaternion conversion
+ * (columns, not rows), frame validation, and the wormhole-open predicate over
+ * SJ tick counters. Frames use SJ's convention: right = forward × up
  * (SJ {@code CoordinateHelper.vecRight}), X = forward, Y = up, Z = right.
  */
 class SJFrameMathTest {
@@ -80,6 +81,95 @@ class SJFrameMathTest {
         Frame scaledSrc = Frame.of(0, 0, -7.5, 0, 3.0, 0, 2.0, 0, 0);
         double[] r = SJFrameMath.rotationMatrix9(scaledSrc, EAST);
         assertVec(EAST.forward().negate(), SJFrameMath.apply(r, new Vec(0, 0, -1)), "normalized src forward");
+    }
+
+    // ------------------------------------------------------------------
+    // Quaternion conversion (DQuaternion column convention)
+    // ------------------------------------------------------------------
+
+    private static final double SQRT_HALF = Math.sqrt(0.5);
+
+    private static double[] q(double x, double y, double z, double w) {
+        return new double[] {x, y, z, w};
+    }
+
+    private static void assertQuat(double[] expected, double[] actual, String msg) {
+        assertEquals(expected[0], actual[0], 1e-7, msg + " (x)");
+        assertEquals(expected[1], actual[1], 1e-7, msg + " (y)");
+        assertEquals(expected[2], actual[2], 1e-7, msg + " (z)");
+        assertEquals(expected[3], actual[3], 1e-7, msg + " (w)");
+    }
+
+    /** Active quaternion rotation {x,y,z,w} applied to a vector (q·v·q⁻¹). */
+    private static Vec rotate(double[] quat, Vec v) {
+        double qx = quat[0];
+        double qy = quat[1];
+        double qz = quat[2];
+        double qw = quat[3];
+        double tx = 2.0 * (qy * v.z() - qz * v.y());
+        double ty = 2.0 * (qz * v.x() - qx * v.z());
+        double tz = 2.0 * (qx * v.y() - qy * v.x());
+        return new Vec(
+                v.x() + qw * tx + (qy * tz - qz * ty),
+                v.y() + qw * ty + (qz * tx - qx * tz),
+                v.z() + qw * tz + (qx * ty - qy * tx));
+    }
+
+    @Test
+    void quaternionNorthToEastMatchesColumnsConvention() {
+        double[] quat = SJFrameMath.rotationQuaternion(SJFrameMath.rotationMatrix9(NORTH, EAST));
+        // R = [[0,0,1],[0,1,0],[-1,0,0]] = +90° about +Y; its columns are
+        // (0,0,-1), (0,1,0), (1,0,0) -> q = (0, +√2/2, 0, √2/2).
+        assertQuat(q(0.0, SQRT_HALF, 0.0, SQRT_HALF), quat, "N->E q");
+        // Front entry velocity (0,0,1) = -NORTH.forward exits +EAST (1,0,0).
+        assertVec(new Vec(1, 0, 0), rotate(quat, new Vec(0, 0, 1)), "N->E front velocity");
+        // Passing R's rows as columns (the pre-fix bug) encodes R^T:
+        // q_old = (0, -√2/2, 0, √2/2), rotating (0,0,1) to (-1,0,0) instead.
+    }
+
+    @Test
+    void quaternionSameFacingNorthToNorth() {
+        double[] quat = SJFrameMath.rotationQuaternion(SJFrameMath.rotationMatrix9(NORTH, NORTH));
+        // R = diag(-1, 1, -1) = 180° about +Y.
+        assertQuat(q(0.0, 1.0, 0.0, 0.0), quat, "N->N q");
+        assertVec(new Vec(0, 0, 1), rotate(quat, new Vec(0, 0, -1)), "N->N forward flipped");
+        assertVec(new Vec(0, 1, 0), rotate(quat, new Vec(0, 1, 0)), "N->N up kept");
+        assertVec(new Vec(-1, 0, 0), rotate(quat, new Vec(1, 0, 0)), "N->N right mirrored");
+    }
+
+    @Test
+    void quaternionEastToNorthAndNorthToUpMatchColumnsConvention() {
+        double[] eastNorth = SJFrameMath.rotationQuaternion(SJFrameMath.rotationMatrix9(EAST, NORTH));
+        // R = [[0,0,-1],[0,1,0],[1,0,0]] = -90° about +Y;
+        // columns (0,0,1), (0,1,0), (-1,0,0) -> q = (0, -√2/2, 0, √2/2).
+        assertQuat(q(0.0, -SQRT_HALF, 0.0, SQRT_HALF), eastNorth, "E->N q");
+        assertVec(new Vec(0, 0, -1), rotate(eastNorth, new Vec(-1, 0, 0)), "E->N front velocity");
+
+        double[] northUp = SJFrameMath.rotationQuaternion(SJFrameMath.rotationMatrix9(NORTH, UP));
+        // R = [[1,0,0],[0,0,1],[0,-1,0]] = -90° about +X;
+        // columns (1,0,0), (0,0,-1), (0,1,0) -> q = (-√2/2, 0, 0, √2/2).
+        assertQuat(q(-SQRT_HALF, 0.0, 0.0, SQRT_HALF), northUp, "N->UP q");
+        assertVec(UP.forward().negate(), rotate(northUp, new Vec(0, 0, -1)), "N->UP src forward image");
+    }
+
+    @Test
+    void quaternionRotatesBasisImagesForEveryFacingPair() {
+        Frame[] frames = {NORTH, SOUTH, EAST, WEST, UP};
+        for (Frame src : frames) {
+            for (Frame dst : frames) {
+                double[] quat = SJFrameMath.rotationQuaternion(SJFrameMath.rotationMatrix9(src, dst));
+                String ctx = src.forward() + " -> " + dst.forward();
+                double norm = Math.sqrt(quat[0] * quat[0] + quat[1] * quat[1]
+                        + quat[2] * quat[2] + quat[3] * quat[3]);
+                assertEquals(1.0, norm, 1e-7, ctx + " unit quaternion");
+                assertVec(dst.forward().negate(),
+                        rotate(quat, src.forward().normalizedOrThrow("f")), ctx + " quat F");
+                assertVec(dst.up(),
+                        rotate(quat, src.up().normalizedOrThrow("u")), ctx + " quat U");
+                assertVec(dst.right().negate(),
+                        rotate(quat, src.right().normalizedOrThrow("r")), ctx + " quat R");
+            }
+        }
     }
 
     @Test

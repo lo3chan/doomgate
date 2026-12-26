@@ -106,17 +106,22 @@ import qouteall.q_misc_util.my_util.DQuaternion;
  * {@code setTeleportChangesScale(false)},
  * {@code setCrossPortalCollisionEnabled(true)}, {@code scaling 1.0}, public
  * field {@code portalTag = "doomgate-sj:" + connId},
- * {@code PortalAPI.setPortalTransformation} with the {@link SJFrameMath}
- * quaternion, {@code PortalAPI.createReversePortal}, both
+ * {@code PortalAPI.setPortalTransformation} with the
+ * {@link SJFrameMath#rotationQuaternion} quaternion (R columns, matching
+ * DQuaternion's column convention), {@code PortalAPI.createReversePortal}, both
  * {@code addGlobalPortal} calls (src <i>and</i> dst level — forgetting dst is
  * Instant Teleport's one-way flaw), and one retained destination
  * {@code ChunkLoader} (radius 2) removed later <b>by reference</b>. The
- * {@code doomgate-sj:} tag also matches the core reconciler's
- * {@code "doomgate:"} prefix sweep ({@code compat/ip/PortalReconciler} sweeps
- * orphans at startup); note the parallel-reviewed core reconciler must treat
- * {@code doomgate-sj:} as SJ-owned during its periodic reconcile — until that
- * lands here, this bridge self-heals: its tick recreates a pair whose portals
- * were removed underneath it while the SJ connection is still live.
+ * {@code doomgate-sj:} tag does <b>not</b> match the core reconciler's
+ * {@code "doomgate:"} prefix sweep: {@code PortalReconciler.TAG_PREFIX} is
+ * {@code "doomgate:"} and its {@code startsWith} check fails at index 9 of
+ * {@code "doomgate-sj:"}, so core never sweeps SJ portals. Self-heal is
+ * independent and tick re-pair only: the tick sees
+ * {@code srcPortal.isRemoved() || dstPortal.isRemoved()} and recreates the
+ * pair from the retained SJ connection while it is still live. Because
+ * {@code recreateQuietly} does not re-check {@code StargateNetwork.hasConnection},
+ * a missed Terminate can be recreated for at most one 100-tick reconcile period
+ * before {@code reconcile} tears it down.
  *
  * <p><b>Kawoosh / open semantics:</b> SJ performs no wormhole travel until
  * the kawoosh ticks elapse ({@code StargateConnection.tick:543-544} returns
@@ -155,10 +160,12 @@ import qouteall.q_misc_util.my_util.DQuaternion;
  * connection and the event's initial/destination gates are exactly that
  * pair's two ends, cancel {@code WormholeTravel}. IP then owns the crossing
  * (its plane is the same aperture SJ detected), and we call
- * {@code connection.setUsed(true)} so SJ's used/energy bookkeeping matches a
- * completed trip — the same intent as Instant Teleport's
+ * {@code connection.setUsed(true)} so SJ's used/autoclose bookkeeping matches
+ * a completed trip — the same intent as Instant Teleport's
  * {@code markConnectionUsed}, without its pushback hack (no {@code Entity.push}
- * anywhere here). No grace set is needed: SJ cannot ping-pong an IP-arrived
+ * anywhere here). {@code setUsed} is a plain boolean affecting SJ idle /
+ * autoclose counters (with DHD advanced protocols), <b>not</b> a direct power
+ * draw; without it SJ's autoclose would never fire for IP-only trips. No grace set is needed: SJ cannot ping-pong an IP-arrived
  * traveller, because its per-gate {@code entityLocations} history
  * ({@code Wormhole.java:52,73,98}) has no previous sample for a just-arrived
  * entity (recorded, not transported), and IP exits travellers on the dst
@@ -175,7 +182,9 @@ import qouteall.q_misc_util.my_util.DQuaternion;
  * ({@code Wormhole.java:93-94,117-149}) if its candidate scan sees the
  * crossing before IP transports the entity. There is no cancellable event to
  * suppress in that path; operators wanting seamless return trips through SJ
- * dialed gates should set SJ {@code two_way_wormholes=ENABLED}. Entities IP
+ * dialed gates should set {@code server.two_way_wormholes = "ENABLED"} in
+ * {@code config/sgjourney-common.toml} (SJ {@code CommonStargateConfig.java:80-82};
+ * {@code reverse_wormhole_kills} defaults {@code true}). Entities IP
  * refuses to teleport (e.g. portal-exempt types) and whose SJ transport we
  * cancelled would remain on the source side behind the plane; SJ's own
  * candidate requirement (non-passenger, {@code Wormhole.java:60}) keeps the
@@ -183,6 +192,25 @@ import qouteall.q_misc_util.my_util.DQuaternion;
  * for the main dialed gate ({@code getDialedStargate()}); secondary gates keep
  * pure SJ transport, and the endpoint identity check above keeps us from
  * cancelling their events.
+ *
+ * <p><b>Known limitations (documented, not redesigned):</b>
+ * <ul>
+ *   <li><b>1-tick Pre/Post flip skew:</b> SJ ticks connections in
+ *       {@code ServerTickEvent.Pre} ({@code ForgeEvents.java:140-148}) while
+ *       this bridge flips teleportable in {@code ServerTickEvent.Post}. On the
+ *       first open tick SJ's {@code doWormhole} runs before suppression is
+ *       armed (a first traveller may use native SJ transport), and a mid-tick
+ *       iris closure leaves IP teleportable for ~1 tick. Transient, no dupe.</li>
+ *   <li><b>{@code setUsed} is autoclose-only:</b> it drives SJ's idle /
+ *       DHD-autoclose state, not power draw (see suppression analysis above).</li>
+ *   <li><b>Custom-radius aperture mismatch:</b> SJ's candidate scan uses a
+ *       fixed 2.5-radius ball ({@code Wormhole.java:49,64}) while the IP
+ *       aperture diameter is clamped {@code 2·min(srcInnerRadius,dstInnerRadius)}
+ *       (2..8). For a custom gate with inner radius &lt; 2.5 SJ can detect a
+ *       crossing in the annulus outside the smaller IP portal; we cancel that
+ *       {@code WormholeTravel} event, so an entity can be stranded on the
+ *       source side (vanilla SJ gates all report 2.5, so diameter 5.0 matches).</li>
+ * </ul>
  *
  * <p><b>GameTest verdict (Wave 9):</b> no SJ GameTest is shipped, honestly
  * blocked rather than fabricated. Boot is <i>not</i> the blocker — verified
@@ -220,7 +248,7 @@ public final class SJPortalBridge {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    /** Tag prefix for SJ-bridge portals; also matches the core {@code "doomgate:"} sweep prefix. */
+    /** Tag prefix for SJ-bridge portals; distinct from core {@code "doomgate:"}, so core never sweeps these. */
     static final String TAG_PREFIX = "doomgate-sj:";
 
     /** Destination chunk-loader radius in chunks (IP spike §7; mirrors PortalBridge). */
@@ -334,7 +362,7 @@ public final class SJPortalBridge {
             }
             event.setCanceled(true);
             try {
-                connection.setUsed(true); // trip happened (via IP): keep SJ used/energy bookkeeping
+                connection.setUsed(true); // autoclose/idle bookkeeping only (no direct power effect in SJ)
             } catch (RuntimeException ignored) {
                 // setUsed is a plain field write in SJ; never let bookkeeping break suppression
             }
@@ -412,8 +440,9 @@ public final class SJPortalBridge {
     /** Recomputes the desired teleportable flag; flips (with re-add) only on transitions. */
     private static void refreshTeleportable(MinecraftServer server, PairHandle pair) {
         if (pair.srcPortal.isRemoved() || pair.dstPortal.isRemoved()) {
-            // Removed underneath us (e.g. the core reconciler's periodic sweep):
-            // tear down and rebuild from the retained connection if SJ still has it.
+            // Removed underneath us (e.g. an external IP storage sweep via
+            // GlobalPortalStorage.removePortals): tear down and rebuild from
+            // the retained connection if SJ still has it.
             recreateQuietly(server, pair);
             return;
         }
@@ -559,10 +588,11 @@ public final class SJPortalBridge {
         Frame dstNorm = dstFrame.normalizedValidated();
         double[] rotation = SJFrameMath.rotationMatrix9(srcNorm, dstNorm);
         double diameter = SJFrameMath.diameterFor(src.getInnerRadius(), dst.getInnerRadius());
-        DQuaternion rotationQuat = DQuaternion.matrixToQuaternion(
-                new Vec3(rotation[0], rotation[1], rotation[2]),
-                new Vec3(rotation[3], rotation[4], rotation[5]),
-                new Vec3(rotation[6], rotation[7], rotation[8]));
+        // R columns (not rows): DQuaternion.matrixToQuaternion reads its 3 vector
+        // arguments as matrix columns (IP DQuaternion.java:367-378). Passing rows
+        // would encode R^T and break every perpendicular facing pair.
+        double[] quaternion = SJFrameMath.rotationQuaternion(rotation);
+        DQuaternion rotationQuat = new DQuaternion(quaternion[0], quaternion[1], quaternion[2], quaternion[3]);
 
         Portal a = Portal.ENTITY_TYPE.create(srcLevel);
         if (a == null) {
