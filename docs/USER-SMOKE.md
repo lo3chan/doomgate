@@ -14,9 +14,12 @@ headlessly); where a step was not run, mark it "not run".
 - [ ] **Fresh world + creative + cheats/operator.** Old SJ worlds/configs do not carry over
       (configs are now `config/doomgate-common.toml` and `doomgate-client.toml`; dev run dir:
       `run/config/`). Stay in **creative** for the return-through-wormhole tests: default
-      `two_way_wormholes = "CREATIVE_ONLY"`, `reverse_wormhole_kills = true`.
+      `two_way_wormholes = "CREATIVE_ONLY"`, `reverse_wormhole_kills = true` (both under
+      `["Stargate Journey Common Config"."Stargate Config".server]`).
 - [ ] **Confirm defaults** by checking the freshly generated `config/doomgate-common.toml`:
-      `disable_energy_requirements = true` (no power needed), `generate_random_solar_systems = true`.
+      `disable_energy_requirements = true` under `["Stargate Journey Common Config".server]`
+      (no power needed), and `generate_random_solar_systems = true` under
+      `["Stargate Journey Common Config"."Stargate Network Config".server]`.
       Expected: gates dial with no power/energy items.
 - [ ] **Give yourself the parts** (OP/cheats; in chat):
 
@@ -86,12 +89,13 @@ A single gate cannot complete a dial to another dimension — you need a target 
 ## 4. Dial A → B, travel both ways, then reverse
 
 Read this first: addresses in this fork are **per-dimension address-region values**, not derived
-from coordinates (corrected plan §3.2), so while `randomize_addresses=false` the same 6 symbols
-work for any gate in that dimension. Still confirm the live value first:
+from coordinates (corrected plan §3.2), so while the `Randomize Addresses` setting is `false` the
+same 6 symbols work for any gate in that dimension. Still confirm the live value first:
 
-- [ ] Run `/doomgate stargateNetwork settings get` (OP). Expected:
-      `randomizeAddresses: false` and `generateRandomSolarSystems: true`. If `randomizeAddresses`
-      is `true`, do **not** use the table below: get the actual symbols with
+- [ ] Run `/doomgate stargateNetwork settings get` (OP). Output prints localized labels, expected:
+      `Randomize Addresses: false` and `Generate Random Solar Systems: true` (not literal
+      `randomizeAddresses: false`). If `Randomize Addresses` is `true`, do **not** use the table
+      below: get the actual symbols with
       `/doomgate stargateNetwork address <dimension>` and use those. The Classic DHD screen has
       no on-screen "local address" text readout — use the
       `/doomgate stargateNetwork address <dimension>` command output to confirm the real
@@ -125,10 +129,15 @@ not dial yet.
       an 8-chevron address there is `INTERSTELLAR`, and the default
       `server.allow_interstellar_8_chevron_addresses = false` rejects it with
       "8-rune locksocket address can't dial within the same Galaxy"
-      (`INVALID_8_CHEVRON_ADDRESS`), gate resets, no kawoosh. To test success, **first** set
-      `allow_interstellar_8_chevron_addresses = true` under `[server]` in
-      `config/doomgate-common.toml` (full key `server.allow_interstellar_8_chevron_addresses`,
-      default `false`) and restart the world/server. Then from Overworld click Nether
+      (`INVALID_8_CHEVRON_ADDRESS`), gate resets, no kawoosh. To test success, **first** open
+      `config/doomgate-common.toml` (the world's `serverconfig/` copy on a dedicated server),
+      find the existing section
+      `["Stargate Journey Common Config"."Stargate Config".server]` (search for
+      `allow_interstellar_8_chevron_addresses`), set
+      `allow_interstellar_8_chevron_addresses = true` (spec key
+      `server.allow_interstellar_8_chevron_addresses`, default `false`), and restart the
+      world/server. **Warning:** a new root `[server]` section is ignored — the key must be in
+      the nested section above. Then from Overworld click Nether
       extragalactic address `1, 35, 6, 31, 15, 28, 32, 0` (7 symbols + PoO = 8-chevron),
       reopen, centre dial. Expected: connection establishes. If you skip the config change,
       record "not run" (or test the default rejection: expect "8-rune locksocket address can't
@@ -140,7 +149,7 @@ not dial yet.
   energy" or "Not enough power (%s required)" (`NOT_ENOUGH_POWER`, energy config not disabled as
   expected); "Dialed Solar System has no Doomgates" / "Dialed Solar System has no Dimensions"
   (gate B missing, wrong dimension/address, or server state); "Invalid Address (No Region with
-  this Address found)" (wrong symbols, or `randomizeAddresses=true`); "8-rune locksocket
+  this Address found)" (wrong symbols, or `Randomize Addresses: true`); "8-rune locksocket
   address can't dial within the same Galaxy" (`INVALID_8_CHEVRON_ADDRESS`, 8-chevron while
   `allow_interstellar_8_chevron_addresses=false`); travel sends you to void/wrong place or
   connection drops mid-travel; gate stuck open. Save the log (section 9) if any of these occur.
@@ -162,7 +171,8 @@ not dial yet.
 - [ ] **Disconnect via DHD (primary path):** while a connection is open after dialing A→B,
       go to the **dialing gate's** DHD (gate A) and click the centre dial button. Expected:
       connection ends, both gates close, wormhole disappears. By default
-      `server.end_connection_from_both_ends = false`, so clicking the **target** gate B's DHD
+      `server.end_connection_from_both_ends = false` in
+      `["Stargate Journey Common Config"."Stargate Config".server]`, so clicking the **target** gate B's DHD
       centre button does not disconnect: it reports "Doomgate cannot be disconnected from this
       side" (`WRONG_DISCONNECT_SIDE`). Failure: nothing happens or gate remains open.
 - [ ] **Disconnect via command:**
@@ -198,7 +208,8 @@ not dial yet.
       range" / "Ring Panel is not connected to Transport Rings", error in log.
 - [ ] **Break cleanup — survival connected refusal (survival only):** while a gate is
       **connected**, switch temporarily to survival (`/gamemode survival`) and use a pickaxe on a
-      ring/chevron/base block. Under the default `server.can_break_connected_stargate = false`,
+      ring/chevron/base block. Under the default `server.can_break_connected_stargate = false`
+      in `["Stargate Journey Common Config"."Stargate Config".server]`,
       expected: block **refuses to break** (zero break progress via `getDestroySpeed = -1.0F`),
       structure intact, connection stays open. Switch back to creative afterward.
 - [ ] **Break cleanup — disconnected gate:** disconnect first (dialing gate's DHD centre button
@@ -229,13 +240,14 @@ In chat prefix with `/`; in server console omit the `/`. Permission 2 unless not
 
 - [ ] `/doomgate stargateNetwork version` (perm 0) → prints network version integer (e.g. `23`
       in the SJ verification), no error.
-- [ ] `/doomgate stargateNetwork settings get` (perm 0) → prints `randomizeAddresses`,
-      `generateRandomSolarSystems`, `randomAddressFromSeed`, `primaryStargatePriority`; default
-      expected `randomizeAddresses: false`, `generateRandomSolarSystems: true`. Record the
-      `randomizeAddresses` value in your report.
+- [ ] `/doomgate stargateNetwork settings get` (perm 0) → prints localized labels:
+      `Randomize Addresses`, `Generate Random Solar Systems`, `Random Addresses From Seed`,
+      `Prioritize Primary Doomgates`; default expected `Randomize Addresses: false`,
+      `Generate Random Solar Systems: true`. Record the `Randomize Addresses` value in your
+      report.
 - [ ] `/doomgate stargateNetwork address minecraft:overworld` → `-27-25-4-35-10-28-`;
       `minecraft:the_nether` → `-27-23-4-34-12-28-`; `minecraft:the_end` →
-      `-13-24-2-19-3-30-` (valid while `randomizeAddresses=false`; expect "Address of Dimension
+      `-13-24-2-19-3-30-` (valid while `Randomize Addresses: false`; expect "Address of Dimension
       ... is ...").
 - [ ] `/doomgate stargateNetwork getAllStargates minecraft:overworld` (and
       `minecraft:the_nether`) → lists each registered gate with its **9-chevron address**
@@ -263,7 +275,7 @@ In chat prefix with `/`; in server console omit the `/`. Permission 2 unless not
       minecraft:overworld`, `/doomgate transporterNetwork version` (perm 0),
       `/doomgate transporterNetwork reload`.
 - **Failure:** unknown command / parse error; wrong address output while
-  `randomizeAddresses=false`; `dial`/`disconnect` fails with a real console error; `gene`
+  `Randomize Addresses: false`; `dial`/`disconnect` fails with a real console error; `gene`
   rejects the target-before-`add` order.
 
 ## 8. EMI check (client with EMI 1.1.24 installed)
@@ -297,7 +309,7 @@ Copy this table into your reply and fill Pass/Fail plus any exact error text/log
 | 7. Commands smoke (`settings get`, `address`, `dial`, `gene` syntax) | | |
 | 8. EMI Crystallizer / Advanced Crystallizer | | |
 
-Include at the top: jar filename + build/commit if known, `randomizeAddresses` value from
+Include at the top: jar filename + build/commit if known, `Randomize Addresses` value from
 `settings get`, singleplayer vs server, creative vs survival, client vs dedicated, and whether
 EMI was installed.
 
