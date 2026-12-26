@@ -3,11 +3,23 @@ package io.github.lo3chan.doomgate;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 /**
- * Common (server-synced where relevant) configuration for Doomgate.
- * Fields mirror SPEC.md "Config" section; bridge/teleport toggles let the
+ * Server configuration for Doomgate.
+ *
+ * <p>Registered as {@link net.neoforged.fml.config.ModConfig.Type#SERVER}: per-world
+ * and synced from server to clients on connection (NeoForge 21.1 only syncs SERVER
+ * configs; COMMON is not synced). The file name follows the mod id automatically
+ * ({@code doomgate-server.toml}).
+ *
+ * <p>These {@link ModConfigSpec.ConfigValue} fields are holders only. Never call
+ * {@code .get()} during mod construction (configs are not loaded yet and NeoForge
+ * throws {@code IllegalStateException}). Values are safe to read after
+ * {@code ModConfigEvent.Loading} has fired for {@link #SPEC} — in practice on the
+ * server thread or from code invoked after player/connection config sync.
+ *
+ * <p>Fields mirror SPEC.md "Config" section; bridge/teleport toggles let the
  * optional Immersive Portals / fallback paths be disabled independently.
  */
-public class CommonConfig {
+public class DoomgateConfig {
 
     public static final ModConfigSpec SPEC;
 
@@ -47,6 +59,6 @@ public class CommonConfig {
         SPEC = builder.build();
     }
 
-    private CommonConfig() {
+    private DoomgateConfig() {
     }
 }

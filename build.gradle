@@ -100,9 +100,13 @@ dependencies {
     // core code must not reference IP/SJ classes directly (later compat waves).
     compileOnly("maven.modrinth:immersive-portals-neoforge:HbBv6YVB")
     localRuntime("maven.modrinth:immersive-portals-neoforge:HbBv6YVB")
+    // Cloth Config 15.0.140 for 1.21.1 NeoForge (version-ID form izKINKFg):
+    // required at runtime by Immersive Portals; dev-run only, not a Doomgate dependency.
+    localRuntime("maven.modrinth:cloth-config:izKINKFg")
 
     // Stargate Journey 0.6.56 (1.21.1 NeoForge): version-ID form QSnNrjQ6.
     compileOnly("maven.modrinth:sgjourney:QSnNrjQ6")
+    localRuntime("maven.modrinth:sgjourney:QSnNrjQ6")
 
     // test dependencies
     testImplementation("net.neoforged:testframework:${project.neo_version}")
