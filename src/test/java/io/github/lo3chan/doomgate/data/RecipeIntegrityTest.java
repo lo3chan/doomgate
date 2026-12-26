@@ -29,13 +29,12 @@ import org.junit.jupiter.api.Test;
 class RecipeIntegrityTest {
 
     private static final Set<String> ALLOWED_RESULTS =
-            Set.of("gate_block", "chevron_block", "dhd_block", "iris_block");
+            Set.of("gate_block", "chevron_block", "dhd_block");
 
     private static final Map<String, Integer> YIELDS = Map.of(
             "gate_block", 4,
             "chevron_block", 1,
-            "dhd_block", 1,
-            "iris_block", 2);
+            "dhd_block", 1);
 
     /** Exact per-craft ingredient counts implied by SPEC §4 patterns. */
     private static final Map<String, Map<String, Integer>> SPEC_PER_CRAFT = Map.of(
@@ -56,18 +55,13 @@ class RecipeIntegrityTest {
                     "minecraft:diamond", 1,
                     "minecraft:iron_ingot", 4,
                     "minecraft:ender_pearl", 1,
-                    "minecraft:stone_bricks", 1),
-            "iris_block", Map.of(
-                    "minecraft:iron_ingot", 4,
-                    "minecraft:iron_bars", 4,
-                    "minecraft:redstone", 1));
+                    "minecraft:stone_bricks", 1));
 
     /** Exact pattern cells per craft, from SPEC §4 table. */
     private static final Map<String, String[]> SPEC_PATTERNS = Map.of(
             "gate_block", new String[] {"ISI", "SDS", "ISI"},
             "chevron_block", new String[] {"IRI", "RER", "ISI"},
-            "dhd_block", new String[] {"RDR", "IEI", "ISI"},
-            "iris_block", new String[] {"IBI", "BRB", "IBI"});
+            "dhd_block", new String[] {"RDR", "IEI", "ISI"});
 
     private static final Set<String> ALLOWED_INGREDIENTS = Set.of(
             "minecraft:iron_ingot",
@@ -118,7 +112,7 @@ class RecipeIntegrityTest {
             long count = files.filter(p -> p.toString().endsWith(".json"))
                     .peek(RecipeIntegrityTest::parseObject)
                     .count();
-            assertTrue(count >= 4 + 4 + 1 + 2, "expected recipes, loot, advancement and tags; parsed " + count);
+            assertTrue(count >= 3 + 3 + 1 + 2, "expected recipes, loot, advancement and tags; parsed " + count);
         }
         assertNotNull(parseObject(langFile));
     }
@@ -132,8 +126,8 @@ class RecipeIntegrityTest {
                 recipes.put(name, parseObject(file));
             }
         }
-        assertEquals(Set.of("gate_block", "chevron_block", "dhd_block", "iris_block"), recipes.keySet(),
-                "exactly the four SPEC §4 recipes");
+        assertEquals(Set.of("gate_block", "chevron_block", "dhd_block"), recipes.keySet(),
+                "exactly the three V1 recipes (iris is cut per SPEC §17)");
 
         Map<String, Integer> perGate = new HashMap<>();
         for (Map.Entry<String, JsonObject> entry : recipes.entrySet()) {
@@ -221,18 +215,6 @@ class RecipeIntegrityTest {
         assertEquals(414, perPair.values().stream().mapToInt(Integer::intValue).sum(),
                 "per-pair item count");
 
-        // Stretch iris add-on per gate: 19 crafts -> 37 used, 38 produced, +171 items.
-        Map<String, Integer> iris = new TreeMap<>();
-        accumulate(iris, "iris_block", 19);
-        Map<String, Integer> expectedIris = Map.of(
-                "minecraft:iron_ingot", 76,
-                "minecraft:iron_bars", 76,
-                "minecraft:redstone", 19);
-        assertEquals(expectedIris, iris, "SPEC §4 iris add-on");
-        assertEquals(171, iris.values().stream().mapToInt(Integer::intValue).sum(),
-                "SPEC §4 iris item count");
-        assertEquals(38, 19 * YIELDS.get("iris_block"), "iris produced per gate");
-        assertEquals(1, 19 * YIELDS.get("iris_block") - 37, "37 aperture cells used, 1 surplus");
     }
 
     @Test
@@ -282,7 +264,7 @@ class RecipeIntegrityTest {
             for (JsonElement element : values) {
                 ids.add(element.getAsString());
             }
-            for (String block : new String[] {"gate_block", "chevron_block", "dhd_block", "iris_block"}) {
+            for (String block : new String[] {"gate_block", "chevron_block", "dhd_block"}) {
                 assertTrue(ids.contains("doomgate:" + block), tag + " missing doomgate:" + block);
             }
         }
@@ -311,7 +293,6 @@ class RecipeIntegrityTest {
         expected.put("block.doomgate.gate_block", "Doomgate Ring Block");
         expected.put("block.doomgate.chevron_block", "Rune Locksocket");
         expected.put("block.doomgate.dhd_block", "Doom Dialer");
-        expected.put("block.doomgate.iris_block", "Doomgate Iris Block");
         expected.put("gui.doomgate.dialer.title", "Doom Dialer");
         expected.put("advancement.doomgate.first_segment.title", "A Fraction of Iron");
         expected.put("advancement.doomgate.first_segment.description",

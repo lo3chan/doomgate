@@ -487,6 +487,86 @@ public final class DialerGameTests {
                 .thenSucceed();
     }
 
+    /** SPEC §12: rising-edge redstone power on the Dialer closes both ends; no reopen later. */
+    @GameTest(template = "empty", timeoutTicks = 600)
+    public static void redstone_close_closes_gate(GameTestHelper helper) {
+        BlockPos centerA = new BlockPos(0, 184, 2);
+        BlockPos centerB = new BlockPos(0, 196, 2);
+        BlockPos dialerPos = new BlockPos(0, 189, 3);
+        BlockPos powerPos = dialerPos.offset(1, 0, 0);
+
+        helper.startSequence()
+                .thenIdle(100) // earlier tests owning bands 184/196 are done and cleaned up
+                .thenExecute(() -> {
+                    placeRing(helper, centerA, Direction.NORTH);
+                    placeRing(helper, centerB, Direction.NORTH);
+                    helper.setBlock(dialerPos, ModDialer.DHD_BLOCK);
+                })
+                .thenIdle(6)
+                .thenExecute(() -> {
+                    DoomDialerBlockEntity dialer = helper.getBlockEntity(dialerPos);
+                    String addressB = expectedAddress(helper, centerB);
+                    helper.assertTrue(dialer.isLinked(), "dialer should link to gate A");
+                    DialingSequence sequence = new DialingSequence(dialer);
+                    int[] runes = RuneAddress.parse(addressB).runes();
+                    for (int i = 0; i < RuneAddress.RUNE_COUNT; i++) {
+                        helper.assertTrue(sequence.onRunePressed(runes[i]) == DialerStatus.RUNE_ACCEPTED,
+                                "rune " + i + " should be accepted");
+                    }
+                    helper.assertTrue(sequence.onDial() == DialerStatus.DIALING, "dial should begin");
+                })
+                .thenIdle(GateState.KAWOOSH_TICKS + 8)
+                .thenExecute(() -> {
+                    GateBlockEntity beA = masterBE(helper, centerA);
+                    GateBlockEntity beB = masterBE(helper, centerB);
+                    helper.assertTrue(beA.getState() == GateState.OPEN && beB.getState() == GateState.OPEN,
+                            "both gates should be OPEN before redstone power");
+                    // Rising edge: placing an adjacent redstone block powers the Dialer.
+                    helper.setBlock(powerPos, Blocks.REDSTONE_BLOCK);
+                    helper.assertTrue(helper.getBlockState(powerPos).is(Blocks.REDSTONE_BLOCK),
+                            "redstone block should be placed beside the dialer");
+                })
+                .thenIdle(1)
+                .thenExecute(() -> {
+                    GateBlockEntity beA = masterBE(helper, centerA);
+                    GateBlockEntity beB = masterBE(helper, centerB);
+                    helper.assertTrue(beA.getState() == GateState.CLOSING && beB.getState() == GateState.CLOSING,
+                            "redstone rising edge must put both gates CLOSING, got A="
+                                    + beA.getState() + " B=" + beB.getState());
+                })
+                .thenIdle(GateState.COLLAPSE_TICKS + 4)
+                .thenExecute(() -> {
+                    GateBlockEntity beA = masterBE(helper, centerA);
+                    GateBlockEntity beB = masterBE(helper, centerB);
+                    String addressA = expectedAddress(helper, centerA);
+                    ConnectionManager manager = manager(helper);
+                    helper.assertTrue(beA.getState() == GateState.IDLE,
+                            "source gate should collapse to IDLE after redstone close, got " + beA.getState());
+                    helper.assertTrue(beB.getState() == GateState.IDLE,
+                            "peer gate should collapse to IDLE after redstone close, got " + beB.getState());
+                    helper.assertTrue(manager.lookup(addressA)
+                                    .map(r -> manager.data().findConnectionForGate(r.id()).isEmpty())
+                                    .orElse(true),
+                            "connection record must be gone after redstone close");
+                    // Falling edge, then a second rising edge while IDLE: must stay IDLE.
+                    helper.setBlock(powerPos, Blocks.AIR);
+                })
+                .thenIdle(1)
+                .thenExecute(() -> helper.setBlock(powerPos, Blocks.REDSTONE_BLOCK))
+                .thenIdle(6)
+                .thenExecute(() -> {
+                    GateBlockEntity beA = masterBE(helper, centerA);
+                    GateBlockEntity beB = masterBE(helper, centerB);
+                    helper.assertTrue(beA.getState() == GateState.IDLE && beB.getState() == GateState.IDLE,
+                            "a second redstone rising edge while IDLE must not reopen the gates, got A="
+                                    + beA.getState() + " B=" + beB.getState());
+                    helper.setBlock(powerPos, Blocks.AIR);
+                    cleanup(helper, centerA, expectedAddress(helper, centerA));
+                    cleanup(helper, centerB, expectedAddress(helper, centerB));
+                })
+                .thenSucceed();
+    }
+
     private static void forceOpenUntil(GateBlockEntity be, long gameTime) {
         try {
             Field field = GateBlockEntity.class.getDeclaredField("openUntilGameTime");

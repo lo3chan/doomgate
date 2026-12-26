@@ -3,7 +3,6 @@
   "values": [
     "doomgate:gate_block",
     "doomgate:chevron_block",
-    "doomgate:dhd_block",
-    "doomgate:iris_block"
+    "doomgate:dhd_block"
   ]
 }

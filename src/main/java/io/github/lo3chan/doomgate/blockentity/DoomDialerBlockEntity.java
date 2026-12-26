@@ -115,6 +115,10 @@ public class DoomDialerBlockEntity extends BlockEntity implements MenuProvider {
     private int autoLinkTicks;
     private int proximityCounter;
 
+    // ---- runtime redstone edge tracking (server-only, never persisted) ----
+    /** Last observed redstone power state; unpowered -> powered closes the bound gate (§12). */
+    private boolean redstonePowered;
+
     public DoomDialerBlockEntity(BlockPos pos, BlockState state) {
         super(ModDialer.DHD_BLOCK_ENTITY, pos, state);
     }
@@ -272,6 +276,31 @@ public class DoomDialerBlockEntity extends BlockEntity implements MenuProvider {
     /** Called when this Dialer's Close packet succeeds, so the transition to IDLE is not TIMEOUT. */
     public void markClosedByUser() {
         closedByUser = true;
+    }
+
+    /**
+     * Handles a server-side neighbor change (SPEC §12 redstone close). Tracks the signal
+     * state and closes the bound gate on the rising edge (unpowered -> powered); falling
+     * edges only update the flag. A second pulse after collapse is a no-op while IDLE and
+     * never reopens or redials. Runtime-only tracking, not persisted.
+     *
+     * @return true iff this call actually closed the bound gate
+     */
+    public boolean onRedstoneSignalChanged(boolean powered) {
+        boolean risingEdge = powered && !redstonePowered;
+        redstonePowered = powered;
+        if (!risingEdge || !(level instanceof ServerLevel serverLevel)) {
+            return false;
+        }
+        GateBlockEntity gate = resolveLinkedGate(serverLevel);
+        if (gate == null) {
+            return false;
+        }
+        boolean closed = gate.closeGate("redstone");
+        if (closed) {
+            debugLog("dialer at {} closed bound gate via redstone", worldPosition);
+        }
+        return closed;
     }
 
     // ------------------------------------------------------------------
@@ -713,6 +742,7 @@ public class DoomDialerBlockEntity extends BlockEntity implements MenuProvider {
         this.closedByUser = false;
         this.sawOpenThisSession = false;
         this.observedOpenUntilGameTime = 0L;
+        this.redstonePowered = false;
     }
 
     private void writeRuntimeTag(CompoundTag tag) {

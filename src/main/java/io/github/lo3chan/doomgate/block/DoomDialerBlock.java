@@ -105,6 +105,18 @@ public class DoomDialerBlock extends HorizontalDirectionalBlock implements Entit
     }
 
     @Override
+    protected void neighborChanged(BlockState state, Level level, BlockPos pos, Block neighborBlock,
+            BlockPos neighborPos, boolean movedByPiston) {
+        super.neighborChanged(state, level, pos, neighborBlock, neighborPos, movedByPiston);
+        if (level instanceof ServerLevel serverLevel) {
+            // SPEC §12: rising-edge redstone power on the Dialer closes its bound gate.
+            if (serverLevel.getBlockEntity(pos) instanceof DoomDialerBlockEntity dialer) {
+                dialer.onRedstoneSignalChanged(serverLevel.hasNeighborSignal(pos));
+            }
+        }
+    }
+
+    @Override
     protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean movedByPiston) {
         if (level instanceof ServerLevel serverLevel && !movedByPiston && !state.is(newState.getBlock())) {
             // SPEC §7 teardown + §12 "breaking DHD closes its bound gate": snapshot the link and

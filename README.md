@@ -67,7 +67,7 @@ All recipes are shaped in a 3×3 grid using vanilla items only. Key: `I` = iron 
 2. Select **6 distinct runes (1–36)** from the keypad. Duplicate runes are rejected; the Point of Origin (`0`) is appended automatically as the 7th slot.
 3. Press **Dial**. Each accepted rune ignites the corresponding locksocket (`Rune accepted: <n> of 7.`, `Locksocket <n> ignites.`). Seven runes sealed → seeking → 12-tick kawoosh (`Gatewarming — arcane fire gathers.`) → `Threshold open. Step forward by royal leave.`
 4. **Known Thresholds** lists addresses auto-recorded on successful connections and learned by proximity (within 8 blocks of a formed gate); click an entry to fill the rune strip for one-click dialing.
-5. While open, use **Extend +60s** (connection lifetime capped at 600 s), **Close Wormhole**, or let the `connectionDurationSeconds` timer expire. A redstone falling edge on the Dialer also closes the gate.
+5. While open, use **Extend +60s** (connection lifetime capped at 600 s), **Close Wormhole**, or let the `connectionDurationSeconds` timer expire. A redstone signal on the Dialer (rising edge) also closes the gate; re-powering it after collapse does not reopen it.
 
 Rejected dials report: `No gate answers that address.` · `That gate is offline.` · `That gate is already engaged.` · `Interdimensional dialing is forbidden.` · `The threshold timed out.` On server restart all gates persist, but no connections are auto-reopened.
 
