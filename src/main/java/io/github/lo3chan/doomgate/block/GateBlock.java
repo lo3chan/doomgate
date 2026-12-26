@@ -18,6 +18,7 @@ import net.minecraft.world.level.block.entity.BlockEntityTicker;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DirectionProperty;
 
@@ -25,7 +26,10 @@ import net.minecraft.world.level.block.state.properties.DirectionProperty;
  * Doomgate Ring Block — the 51 gateshell cells of the 60-cell annulus (SPEC §3, §5).
  *
  * <p>Horizontal 4-way {@code FACING} state (default NORTH, matching the ring's outward-facing
- * front). All 60 ring/socket blocks must share the same {@code FACING}.
+ * front). All 60 ring/socket blocks must share the same {@code FACING} (SPEC §5.1).
+ * Placement facing (FIX-10): {@link #getStateForPlacement} sets {@code FACING} opposite the
+ * player's look direction, so placing from the front side gives every cell the same uniform
+ * facing; mixing facings fails detection and the ghost preview flags mixed-facing cells.
  *
  * <p>Detection triggers (schedule a {@link GateDetector} check on the server for the next
  * tick) plus the Wave-4c server BE ticker driving the formed master BE's §7 state machine.
@@ -54,6 +58,11 @@ public class GateBlock extends HorizontalDirectionalBlock implements EntityBlock
     @Override
     protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
         builder.add(FACING);
+    }
+
+    @Override
+    public BlockState getStateForPlacement(BlockPlaceContext context) {
+        return this.defaultBlockState().setValue(FACING, context.getHorizontalDirection().getOpposite());
     }
 
     @Nullable

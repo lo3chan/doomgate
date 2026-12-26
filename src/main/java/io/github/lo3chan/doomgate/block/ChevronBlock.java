@@ -11,6 +11,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DirectionProperty;
 
@@ -18,7 +19,11 @@ import net.minecraft.world.level.block.state.properties.DirectionProperty;
  * Rune Locksocket ({@code chevron_block}) — replaces 9 of the 60 ring-band cells
  * (SPEC §3, §5; index 0 at top {@code (0,4)} is the Point of Origin socket).
  *
- * <p>Horizontal 4-way {@code FACING} state (default NORTH); must match every ring block.
+ * <p>Horizontal 4-way {@code FACING} state (default NORTH); must match every ring block
+ * (SPEC §5.1: all 60 cells share one {@code FACING}). Placement facing (FIX-10):
+ * {@link #getStateForPlacement} sets {@code FACING} opposite the player's look direction, so
+ * placing from the front side gives every cell the same uniform facing; mixed-facing cells
+ * fail detection and are flagged by the ghost preview.
  * No block entity: only the master {@link GateBlock} cell carries the {@code GateBlockEntity}.
  * Wave 3 scope: detection triggers only.
  *
@@ -44,6 +49,11 @@ public class ChevronBlock extends HorizontalDirectionalBlock {
     @Override
     protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
         builder.add(FACING);
+    }
+
+    @Override
+    public BlockState getStateForPlacement(BlockPlaceContext context) {
+        return this.defaultBlockState().setValue(FACING, context.getHorizontalDirection().getOpposite());
     }
 
     @Override
