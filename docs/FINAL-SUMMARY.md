@@ -301,13 +301,17 @@ Findings → status (`docs/TELEMETRY-TRIAGE.md` table):
 
 What was done repo-side:
 
-- **Sandbox flag-flip evidence (no repo config change):** flipping
-  `enableImmPtlChunkLoading=false` (normal stays `true`) in the mirror only
-  boots clean (`Done (7.976s)`, same 7 benign ERRORs, 0 `Failed to load
-  config`, 0 `ImmPtlChunkTickets` in a playerless boot). Honest limitation:
-  this proves only that the flipped config loads; portal/chunk-ticket
-  behaviour under players is unproven. Repo `config/immersive_portals.json`
-  is **unchanged** (both flags `true`) pending the live A/B.
+- **IP ticket fix — repo-applied best-attempt (user decision, applied
+  2026-12-26; see aeroscapes git log):** `config/immersive_portals.json` in
+  `aeroscapes-server` now carries `enableImmPtlChunkLoading=false`
+  (`serverSideNormalChunkLoading` stays `true`) plus a `maxPortalLayer` cut,
+  pending the live portal test. Sandbox-boot-verified: the same flip in the
+  mirror boots clean (`Done (7.976s)`, same 7 benign ERRORs, 0 `Failed to load
+  config`, 0 `ImmPtlChunkTickets` in a playerless boot) — honest limitation:
+  that proves only that the flipped config loads; portal/chunk-ticket
+  behaviour under players is unproven. The repo-applied change takes effect
+  on next deploy+restart; the live portal round-trip test is still required;
+  rollback = restore both values per runbook §3a.
 - **GC log fix pushed:** `4fb8318` changed `server/user_jvm_args.txt` to
   `-Xlog:gc*:file=/data/logs/gc.log:time,uptime:filecount=3,filesize=16M`
   (absolute path; was relative and stale live since 19:11 pre-final-boot).
@@ -324,9 +328,11 @@ Runbooks ready (operator action, not yet executed):
 
 - **`OPS-RUNBOOK.md` §3a maintenance window (steps 0–9, one variable per
   restart):** step 0 backup/baseline (+ GC deploy verify) → step 1 container
-  limit 8.6→12 GB (heap stays 6 GB) → **step 2 IP flag A/B**
-  (`enableImmPtlChunkLoading=false`, portal matrix OW↔Nether/Aether both
-  ways, 30–60 min; rollback even if errors drop but portals break) → step 3
+  limit 8.6→12 GB (heap stays 6 GB) → **step 2 IP flag test**
+  (repo-applied best-attempt per above — `enableImmPtlChunkLoading=false`
+  + `maxPortalLayer` cut in repo config; at the window: deploy + restart +
+  portal matrix OW↔Nether/Aether both ways, 30–60 min; rollback = restore
+  both values per §3a, even if errors drop but portals break) → step 3
   **C2ME jar park A/B only if step 2 left errors unchanged** → step 4
   `asyncSerialization=false` only if step 3 implicates C2ME → step 5 heap
   6→8 GB only after limit ≥12 GB (revisit `SoftMaxHeapSize`) → step 6
@@ -344,8 +350,10 @@ Runbooks ready (operator action, not yet executed):
   mods+config+world together; keeping the current world ⇒ never remove the
   Doomgate jar with placed blocks).
 
-**Status: runbook ready; the live maintenance window itself is an operator
-action (§8d), not done.**
+**Status: runbook ready; the IP ticket fix is repo-applied best-attempt
+(applied 2026-12-26, see aeroscapes git log) and inert until the next
+deploy+restart; the live maintenance window itself — including the live
+portal round-trip test — is an operator action (§8d), not done.**
 
 ## 7. Repo states (heads at write time)
 
@@ -409,11 +417,15 @@ d. **Maintenance-window telemetry steps (`OPS-RUNBOOK.md` §3a, steps 0–9,
    one variable per restart):** step 0 backup/baseline + deploy GC args
    (`4fb8318`) and verify fresh `/data/logs/gc.log*`; step 1 container
    limit 8.6→12 GB in Portainer stack 125 (heap stays 6 GB; only if ≥~4 GB
-   host RAM free); **step 2 live IP flag A/B** —
-   `enableImmPtlChunkLoading=false`, `serverSideNormalChunkLoading=true`,
-   restart, 30–60 min with portal matrix (OW↔Nether, OW↔Aether, both
-   directions) + fresh exploration, measure `ImmPtlChunkTickets`/min vs
-   ~25/min baseline, roll back if portals broken even if errors drop;
+   host RAM free); **step 2 IP flag test (repo-applied best-attempt —
+   `config/immersive_portals.json`: `enableImmPtlChunkLoading=false`,
+   `serverSideNormalChunkLoading=true`, `maxPortalLayer` cut; applied
+   2026-12-26, see aeroscapes git log; sandbox-boot-verified, takes effect
+   on next deploy+restart):** deploy those repo values live, restart,
+   30–60 min with portal matrix (OW↔Nether, OW↔Aether, both directions) +
+   fresh exploration, measure `ImmPtlChunkTickets`/min vs ~25/min baseline —
+   the live portal round-trip test is still required; rollback = restore
+   both values per runbook §3a if portals broken even if errors drop;
    **step 3 C2ME jar park A/B only if needed** (rows unchanged after
    step 2), then steps 4–9 as written in §3a.
 e. **Optional / undecided:** (i) tag a `doomgate-sj` GitHub release
