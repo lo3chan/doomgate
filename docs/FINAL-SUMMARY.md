@@ -192,7 +192,11 @@ Timeline:
 7. **Asset prune** (`3084a02` `[port-4]`): orphaned
    naquadah/trinium/planet assets + dead lang keys removed —
    `git show --stat` = **1,119 files changed (1,111 deletions, 8
-   modifications)**.
+   modifications)**. Scope reconciliation: the **1,108 assets deleted**
+   (305 `.png` + 791 `.json` + 12 `.mcmeta`) plus **3 `.ogg`** sound
+   deletions (`sounds/matok_{holster,fire,engage}.ogg`) = **1,111 D**;
+   the **8 M** are 6 lang JSONs (`cs_cz`, `en_us`, `fr_fr`, `ja_jp`,
+   `pt_br`, `ru_ru`) + `sounds.json` + `SoundInit.java` (dead-key edits).
 8. **FINAL gates PASS** (`SJ-FINAL-REPORT.md` §6): clean build SUCCESS,
    JUnit PASS (`./gradlew test` SUCCESS; 8/8 invocations),
    `runData` SUCCESS with 0 naquadah/trinium generated files, fresh-world
@@ -201,8 +205,9 @@ Timeline:
    contains 113 recipes and 0 planet dimensions. Client/visual/dial/travel
    items are USER-MANUAL (§7 of that report, criteria 11–17, 19, 25).
 9. **Jar:** `doomgate-1.21.1-0.6.57-doomgate1.jar` SHA-256
-   **`ede41ee6a26350a462246bdc06a4c06e27ef6b6bdc06a4c06e27ef6b6b0886243dfee8b99a55321fe9`**
-   (10,237,259 bytes) at HEAD `3084a02`.
+   **`ede41ee6a26350a462246bdc06a4c06e27ef6b6b0886243dfee8b99a55321fe9`**
+   (10,237,259 bytes; recomputed `sha256sum` on disk = same 64-hex value,
+   `docs/SJ-SHA-REVIEW.md`) at HEAD `3084a02`.
 10. **USER-SMOKE corrected** (`79da1ff`): three false-fail traps fixed —
     8-chevron config gating, disconnect-side rule, creative-mode break —
     with follow-ups `0ab2787` (config path/settings format) and verifications
@@ -301,17 +306,18 @@ Findings → status (`docs/TELEMETRY-TRIAGE.md` table):
 
 What was done repo-side:
 
-- **IP ticket fix — repo-applied best-attempt (user decision, applied
-  2026-12-26; see aeroscapes git log):** `config/immersive_portals.json` in
-  `aeroscapes-server` now carries `enableImmPtlChunkLoading=false`
-  (`serverSideNormalChunkLoading` stays `true`) plus a `maxPortalLayer` cut,
-  pending the live portal test. Sandbox-boot-verified: the same flip in the
-  mirror boots clean (`Done (7.976s)`, same 7 benign ERRORs, 0 `Failed to load
-  config`, 0 `ImmPtlChunkTickets` in a playerless boot) — honest limitation:
-  that proves only that the flipped config loads; portal/chunk-ticket
-  behaviour under players is unproven. The repo-applied change takes effect
-  on next deploy+restart; the live portal round-trip test is still required;
-  rollback = restore both values per runbook §3a.
+- **IP ticket fix — repo-applied best-attempt (user-approved, applied and
+  committed 2026-12-26 as aeroscapes `4c9fe0e`, pushed; runbook note `df8fbf6`):**
+  `config/immersive_portals.json` now has `enableImmPtlChunkLoading=false` and
+  `maxPortalLayer` **5→2** (`serverSideNormalChunkLoading` stays `true`).
+  Sandbox-boot-verified: the same flip in the mirror boots clean
+  (`Done (7.976s)`, same 7 benign ERRORs, 0 `Failed to load config`,
+  0 `ImmPtlChunkTickets` in a playerless boot) — honest limitation: that
+  proves only that the flipped config loads; portal/chunk-ticket behaviour
+  under players is unproven. Effective on next deploy+restart; the live
+  portal round-trip test is pending. **Rollback = restore BOTH values:**
+  `enableImmPtlChunkLoading=true` **and** `maxPortalLayer=5` (recorded
+  separately in `OPS-RUNBOOK.md` §3a steps 2 and 7).
 - **GC log fix pushed:** `4fb8318` changed `server/user_jvm_args.txt` to
   `-Xlog:gc*:file=/data/logs/gc.log:time,uptime:filecount=3,filesize=16M`
   (absolute path; was relative and stale live since 19:11 pre-final-boot).
@@ -330,9 +336,11 @@ Runbooks ready (operator action, not yet executed):
   restart):** step 0 backup/baseline (+ GC deploy verify) → step 1 container
   limit 8.6→12 GB (heap stays 6 GB) → **step 2 IP flag test**
   (repo-applied best-attempt per above — `enableImmPtlChunkLoading=false`
-  + `maxPortalLayer` cut in repo config; at the window: deploy + restart +
-  portal matrix OW↔Nether/Aether both ways, 30–60 min; rollback = restore
-  both values per §3a, even if errors drop but portals break) → step 3
+  + `maxPortalLayer` 5→2 in repo config, commit `4c9fe0e` pushed; at the
+  window: deploy + restart + portal matrix OW↔Nether/Aether both ways,
+  30–60 min; rollback = restore BOTH `enableImmPtlChunkLoading=true` and
+  `maxPortalLayer=5`, even if errors drop but portals break, per §3a steps
+  2 and 7) → step 3
   **C2ME jar park A/B only if step 2 left errors unchanged** → step 4
   `asyncSerialization=false` only if step 3 implicates C2ME → step 5 heap
   6→8 GB only after limit ≥12 GB (revisit `SoftMaxHeapSize`) → step 6
@@ -350,22 +358,24 @@ Runbooks ready (operator action, not yet executed):
   mods+config+world together; keeping the current world ⇒ never remove the
   Doomgate jar with placed blocks).
 
-**Status: runbook ready; the IP ticket fix is repo-applied best-attempt
-(applied 2026-12-26, see aeroscapes git log) and inert until the next
-deploy+restart; the live maintenance window itself — including the live
-portal round-trip test — is an operator action (§8d), not done.**
+**Status: runbook ready; the IP ticket fix is a repo-applied, pushed
+best-attempt commit (`4c9fe0e`: `enableImmPtlChunkLoading=false`,
+`maxPortalLayer` 5→2) and inert until deployed/restarted; the live
+maintenance window itself — including the live portal round-trip test — is
+an operator action (§8d), not done.**
 
 ## 7. Repo states (heads at write time)
 
-Snapshot taken immediately before writing this file, 2026-12-26
-(`git log -1` per repo). `vanilla-stargate` is a moving target (parallel
-review/telemetry agents active); this summary commit lands on top of the
-vanilla head below, adding one pending push.
+Snapshot at write time 2026-12-26 23:45 UTC (`git fetch origin` then
+`git log -1` and `git rev-list --count` per repo); heads below are a
+point-in-time snapshot and may move with parallel agents. `vanilla-stargate`
+is a moving target (parallel review/correction agents active); this fix
+commit lands on top of the vanilla head below, adding one pending push.
 
 | Repo | HEAD at write time | Subject | Ahead/behind vs `origin/main` |
 |---|---|---|---|
-| `vanilla-stargate` (`lo3chan/doomgate`) | `d3242d08795cb08780eaecb7308fbebe3662e8b0` | `[tune][deepseek-flash] Align triage Step 0 backup with runbook §3a + wording fixes` | **33 ahead / 0 behind** (unpushed; +1 for this commit) |
-| `aeroscapes-server` (`lo3chan/aeroscapes-server`) | `174b948573fe559a7e7cadcc1a1db567bb9509aa` | `[tune] Runbook §3a amendments: all-worlds backup + review nits` | 0 / 0 (pushed; changes in parallel — value is at-write-time) |
+| `vanilla-stargate` (`lo3chan/doomgate`) | `ebf726aba531eca99e55ad491b06c628dcf6017c` | `[docs][deepseek-flash] Accuracy review of FINAL-SUMMARY 5bde9e1` | **37 ahead / 0 behind** (unpushed; +1 for this fix commit = 38 pending batch push) |
+| `aeroscapes-server` (`lo3chan/aeroscapes-server`) | `df8fbf62a12f326322f19a06d291d6922d856bfd` | `[tune] Runbook §3a: record IP-best commit 4c9fe0e` | 0 / 0 (pushed, clean; IP-best `4c9fe0e` included) |
 | `doomgate-sj` (`lo3chan/doomgate-sj`) | `3084a02ab33351e27e0ee543a3f8c069659cdd1e` | `[port-4] Prune orphaned naquadah/trinium/planet assets + dead lang keys (post-strip cleanup)` | 0 / 0 (pushed, clean) |
 
 Notes (from `docs/REPO-STATE.md`, re-verified heads above): aeroscapes LFS
@@ -380,7 +390,11 @@ Notes (from `docs/REPO-STATE.md`, re-verified heads above): aeroscapes LFS
 All items below are **USER-MANUAL / operator** and outstanding at write time.
 
 a. **Deploy repo → live per `docs/DEPLOY-CHECKLIST.md`** (host `itso`):
-   pull `aeroscapes-server` + `git lfs pull`; 0 players, `save-all flush`;
+   **precondition: aeroscapes IP-best commit pushed** — `4c9fe0e`
+   (`enableImmPtlChunkLoading=false`, `maxPortalLayer` 5→2; runbook alignment
+   `df8fbf6`) verified pushed at write time (aeroscapes HEAD `df8fbf6`,
+   0 ahead / 0 behind); then pull `aeroscapes-server` + `git lfs pull`;
+   0 players, `save-all flush`;
    pre-tune backup of mods/config/defaultconfigs/global_packs/
    resourcepacks/scripts/host-pack/properties **and both worlds**
    (`aeroscapes_world` Btrfs snapshot + `cp -a` copies of
@@ -419,13 +433,15 @@ d. **Maintenance-window telemetry steps (`OPS-RUNBOOK.md` §3a, steps 0–9,
    limit 8.6→12 GB in Portainer stack 125 (heap stays 6 GB; only if ≥~4 GB
    host RAM free); **step 2 IP flag test (repo-applied best-attempt —
    `config/immersive_portals.json`: `enableImmPtlChunkLoading=false`,
-   `serverSideNormalChunkLoading=true`, `maxPortalLayer` cut; applied
-   2026-12-26, see aeroscapes git log; sandbox-boot-verified, takes effect
-   on next deploy+restart):** deploy those repo values live, restart,
-   30–60 min with portal matrix (OW↔Nether, OW↔Aether, both directions) +
-   fresh exploration, measure `ImmPtlChunkTickets`/min vs ~25/min baseline —
-   the live portal round-trip test is still required; rollback = restore
-   both values per runbook §3a if portals broken even if errors drop;
+   `serverSideNormalChunkLoading=true`, `maxPortalLayer` 5→2; applied
+   2026-12-26 in aeroscapes `4c9fe0e`, pushed; sandbox-boot-verified,
+   effective on next deploy+restart):** deploy those repo values live,
+   restart, 30–60 min with portal matrix (OW↔Nether, OW↔Aether, both
+   directions) + fresh exploration, measure `ImmPtlChunkTickets`/min vs
+   ~25/min baseline — the live portal round-trip test is pending;
+   **rollback = restore BOTH values** (`enableImmPtlChunkLoading=true`,
+   `maxPortalLayer=5`) if portals broken even if errors drop, per `OPS-RUNBOOK.md`
+   §3a steps 2 and 7;
    **step 3 C2ME jar park A/B only if needed** (rows unchanged after
    step 2), then steps 4–9 as written in §3a.
 e. **Optional / undecided:** (i) tag a `doomgate-sj` GitHub release
