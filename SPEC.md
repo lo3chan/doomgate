@@ -329,7 +329,7 @@ p' = C_B + R · (p − C_A) + exitDir * STEP_OUT     // STEP_OUT = 1.25 (AABB cl
 
 ## 10. Immersive Portals bridge (bidirectional, `compat/ip/*`)
 
-Guarded by `ModList.get().isLoaded("immersive_portals_core") && CommonConfig.IP_BRIDGE_ENABLED.get()`. All IP types isolated to `io.github.lo3chan.doomgate.compat.ip.*`; **zero IP/SJ types in core class signatures**.
+Guarded by `ModList.get().isLoaded("immersive_portals_core") && DoomgateConfig.IP_BRIDGE_ENABLED (post-load reads only, §13)`. All IP types isolated to `io.github.lo3chan.doomgate.compat.ip.*`; **zero IP/SJ types in core class signatures**.
 
 ### 10.1 Build notes (confirmed scaffold state)
 - `gradle.properties`: `minecraft_version=1.21.1`, `neo_version=21.1.248`, `neo_version_range=[21.1.248,)`; `neoforge.mods.toml` neoforge `[21.1.248,)` — **keep unchanged** (satisfies SJ 0.6.56's ≥21.1.248 floor; IP 6.0.7 needs only 21.1.152).
