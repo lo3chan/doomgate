@@ -60,7 +60,7 @@ public final class ModBlocks {
     public static void onRegister(RegisterEvent event) {
         event.register(Registries.BLOCK, helper -> {
             GATE_BLOCK = new GateBlock(metalProperties());
-            CHEVRON_BLOCK = new ChevronBlock(metalProperties());
+            CHEVRON_BLOCK = new ChevronBlock(metalProperties().lightLevel(state -> 7));
             helper.register(id("gate_block"), GATE_BLOCK);
             helper.register(id("chevron_block"), CHEVRON_BLOCK);
         });

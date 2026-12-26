@@ -21,6 +21,10 @@ import net.minecraft.world.level.block.state.properties.DirectionProperty;
  * <p>Horizontal 4-way {@code FACING} state (default NORTH); must match every ring block.
  * No block entity: only the master {@link GateBlock} cell carries the {@code GateBlockEntity}.
  * Wave 3 scope: detection triggers only.
+ *
+ * <p>Lighting: the locksocket emits light level 7 standalone, independent of formed state.
+ * The emerald rune core glows as soon as the block is placed — no assembled-ring dependency,
+ * so the locksocket reads correctly during inventory-build staging as well as in a completed ring.
  */
 public class ChevronBlock extends HorizontalDirectionalBlock {
 

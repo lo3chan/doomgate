@@ -94,6 +94,22 @@ public final class RingGameTests {
     }
 
     /**
+     * Standalone Rune Locksocket light emission: chevron_block emits light level 7 on placement
+     * (emerald rune core glow, no formed-ring dependency), while gate_block stays unlit.
+     */
+    @GameTest(template = "empty", timeoutTicks = 100)
+    public static void chevronEmitsLight(GameTestHelper helper) {
+        BlockPos pos = new BlockPos(1, 1, 1);
+        BlockState chevronState = ModBlocks.CHEVRON_BLOCK.defaultBlockState();
+        helper.setBlock(pos, chevronState);
+        helper.assertTrue(chevronState.getLightEmission() == 7,
+                "chevron_block should emit light 7 standalone, got " + chevronState.getLightEmission());
+        helper.assertTrue(ModBlocks.GATE_BLOCK.defaultBlockState().getLightEmission() == 0,
+                "gate_block must stay unlit");
+        helper.succeed();
+    }
+
+    /**
      * Places solid support below the master, the ring band cells (gate_block), and the
      * locksocket cells (chevron_block) for a north-facing vertical ring at {@code center}.
      * If {@code skip} is non-null, that band cell is left as air.
