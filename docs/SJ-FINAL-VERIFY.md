@@ -18,7 +18,7 @@ Baseline inputs:
   (block counts in §3.1).
 - `vanilla-stargate/docs/TESTING.md` / `GAMETEST-HARNESS.md` — run/GameTest conventions.
 
-Exit rule: **all 18 acceptance criteria in §6 must pass** before push. Do not push from this plan.
+Exit rule: **all acceptance criteria in §6 must pass** before push. Do not push from this plan.
 Record the tested `doomgate-sj` commit (`git rev-parse HEAD`) and jar SHA-256 in the release note.
 
 ---
@@ -104,7 +104,8 @@ for f in $(jar tf "$JAR" | grep -E '^data/doomgate/recipe/.*\.json$'); do
 done
 # Required gate-critical recipes exist (expect 7 lines):
 jar tf "$JAR" | grep -E '^data/doomgate/recipe/(classic_stargate_(ring|chevron|base)_block|classic_dhd|crystal_base|matter_projector|stargate_shielding_ring)\.json$'
-# Record recipe count; expect the kept gate/controller + unrelated set (around 100+, not 0):
+# Record recipe count; expect the kept gate/controller + unrelated set (P2b worktree has ~113
+# recipe JSONs; expect a substantial non-zero kept set, not 0):
 jar tf "$JAR" | grep -cE '^data/doomgate/recipe/.*\.json$'
 # Rebalanced crystallizing fluids use vanilla water/lava, not removed naquadah fluids:
 unzip -p "$JAR" data/doomgate/recipe/crystallizing/transfer_crystal.json | grep -E 'minecraft:water|input_fluid|amount'
@@ -182,11 +183,35 @@ grep -nE 'Unknown dimension|No .*dimension|Couldn.t parse dimension|dimension_ty
 grep -nE 'Unknown item|Item .* not found|Couldn.t parse recipe|Failed to parse recipe|No item with id|Unbound values.*item' /tmp/sj-boot.log
 grep -nE 'Unknown entity|EntityType|Could not create registry entry|Failed to load registry|Missing registry' /tmp/sj-boot.log
 grep -nE 'Couldn.t parse element|Error while loading datapack|Failed to parse file|space_location|address_region' /tmp/sj-boot.log
+# Exact Universe/SpaceLocation assignment failures (case-sensitive; these contain no
+# 'space_location'/'address_region' id strings and would be missed by the line above):
+grep -nF 'Could not assign Space Location' /tmp/sj-boot.log
+grep -nF 'Could not assign Address Region' /tmp/sj-boot.log
 ```
+
+Positive zero-planet / stub-binding confirmation (exact INFO strings at `76a08b7` in
+`SpaceLocation.registerDatapackSpaceLocations` and `Universe`):
+
+```sh
+# Expect all three present:
+grep -nF 'Space Locations registered' /tmp/sj-boot.log
+grep -nF 'Datapack Address Regions registered' /tmp/sj-boot.log
+grep -nF 'Address Regions generated' /tmp/sj-boot.log
+# Expect zero hits (no planet dimension keys loaded):
+grep -nE 'doomgate:(abydos|athos|cavum_tenebrae|chulak|destiny|lantea|rima|tollan|unitas)' /tmp/sj-boot.log
+```
+
+Note: at `76a08b7` there are **no per-dimension INFO lines** for the stub→region assignment
+(`Universe.addAddressRegion` logs `Added Address Region {}` at DEBUG only). Positive binding of
+`minecraft:overworld`/`the_nether`/`the_end` to `doomgate:terra`/`nether`/`end` is therefore
+confirmed after boot by the §4 `stargateNetwork address` commands (expected addresses below) and
+`debugInfo` (exactly 3 datapack regions, zero `Could not assign`), not by grepping the INFO log.
 
 Interpretation:
 - **Planet dimensions:** no missing dimension/dimension_type/planet space-location/address-region
-  errors. `Address Regions generated` (or equivalent) may log at INFO; that is fine.
+  errors; the three positive registration lines above are present and `Could not assign Space
+  Location` / `Could not assign Address Region` are zero. `Address Regions generated` may log at
+  INFO; that is fine.
 - **Recipes/items:** no recipe parse errors from deleted naquadah/trinium ids and no missing-item
   errors. Datapack loading of the kept recipe set must be silent.
 - **Entities/registries:** zero missing entity-type / item / block / fluid registry errors.
@@ -279,6 +304,17 @@ symbols in order, then `0`):
 
 (Also verify the server prints these via commands in §4; End also has Pegasus `[14,30,6,13,17,23]`.)
 
+**Address semantics / condition:** SJ addresses are **not** coordinate/position-derived. 7/8-chevron
+addresses are per-`AddressRegion` (bound per dimension via the kept stub: `overworld`→`terra`,
+`the_nether`→`nether`, `the_end`→`end`), and 9-chevron gate IDs are random per gate
+(`BlockEntityList.generate9ChevronAddress`). Therefore the dimension-target table above is
+**universal for any gate in that dimension regardless of base coordinates**. Exact JSON values
+above hold while `server.randomize_addresses = false` (default in `CommonStargateNetworkConfig`;
+when false, `random_addresses_from_seed` does not alter datapack values). If
+`randomize_addresses` is switched to `true`, the symbols are randomized and these hardcoded
+sequences do not apply — record `randomizeAddresses: false` from
+`doomgate stargateNetwork settings get` before relying on them.
+
 Dial + travel script:
 
 1. **Overworld → Nether:** build gate A + DHD in Overworld. Build gate B + DHD in Nether via
@@ -327,12 +363,24 @@ Dial + travel script:
    transport) or a `goauld_ring_panel` nearby; verify player teleports between the two ring
    sets and `doomgate transporterNetwork getAllTransporters minecraft:overworld` lists both
    blocks. If the final strip removed transporter blocks/recipes, record **N/A (stripped)**.
-9. **Gate break cleanup:** while disconnected, break one ring/chevron part with a pickaxe. Verify
-   `AbstractStargateBlock.onRemove` destroys the remaining ring/shielding and base block entity,
-   no orphan `classic_ring`/`classic_stargate` blocks remain, gate unregisters from
-   `StargateNetwork` (`getAllStargates <dim>` count decreases), DHD shows
-   “No Doomgate connected” on press, and breaking while connected is refused by default
-   (`can_break_connected_stargate=false`); test break-while-open after disconnecting.
+9. **Gate break behavior / cleanup:**
+   - **Connected-break refusal (test while connected):** with the gate connected/open and default
+     `server.can_break_connected_stargate=false`, attempt to break one ring/chevron/base part with
+     a pickaxe. `StargateBlockState.getDestroySpeed` returns `-1.0F` for connected gates, so the
+     block must **refuse to break** (no structure loss, connection stays open).
+   - **Disconnect, then break cleanup:** disconnect the gate (DHD center button or §4
+     `disconnect`), then break one ring/chevron part. `AbstractStargateRingBlock.onRemove` drops
+     the gate item and calls `destroyStargate`, clearing the remaining ring/shielding/base blocks;
+     base removal runs `AbstractStargateBaseBlock.onRemove` → `stargate.removeStargate()` (bypass
+     disconnect + `StargateNetwork.removeStargate`). Verify no orphan `classic_ring`/
+     `classic_stargate` blocks remain, the gate is gone from `getAllStargates <dim>` (count
+     decreases), and the DHD shows “No Doomgate connected” on press.
+   - **Break-while-open (optional, config-dependent — VERIFY-IN-SMOKE):** only with
+     `server.can_break_connected_stargate=true`, breaking a part while the wormhole is open should
+     destroy the structure and terminate the connection (`removeStargate` →
+     `bypassDisconnectStargate(STARGATE_DESTROYED)`); observe that the connection drops on both
+     ends and the gate unregisters. Do not require this under default config (default refuses the
+     break).
 
 ---
 
@@ -341,28 +389,62 @@ Dial + travel script:
 All command literals at 76a08b7 are already post-rename: root literal is
 `StargateJourney.MODID` = **`doomgate`**; subcommands are camelCase and contain no `sgjourney`.
 Confirm with `grep -n 'literal(' src/main/java/io/github/lo3chan/doomgate/common/init/CommandInit.java`.
-Run in server console (no leading `/` needed in console; add `/` in chat). Permission level 2
-(console/OP). `AddressArgumentType` format is hyphen-separated numbers with optional leading dash,
-e.g. `-27-23-4-34-12-28-` (6 symbols) or `-27-23-4-34-12-28-0-` (with PoO); 9-chevron gate
-address includes trailing PoO `-0-`.
+Run in server console (no leading `/` needed in console; add `/` in chat).
+
+Permissions (from `CommandInit.java` + `CommonPermissionConfig.java`):
+
+- **Level 0:** `stargateNetwork version`, `stargateNetwork settings get`,
+  `transporterNetwork version`.
+- **Level 2:** `stargateNetwork address|extragalacticAddress|getAllStargates|dial|disconnect`,
+  `stargateNetwork settings <randomizeAddresses|generateRandomSolarSystems|randomAddressFromSeed|
+  primaryStargatePriority> set`, `settings primaryStargate set|unset|get`,
+  `transporterNetwork getAllTransporters|reload`, `gene`, `protection`, `debugInfo`.
+- **Config-gated:** `stargateNetwork forceStellarUpdate` uses
+  `CommonPermissionConfig.stellar_update_permissions.get()` (config
+  `server.stellar_update_permissions`, default **2**, range 0..4) — not a hardcoded level 2.
+- `protection set|unset` additionally requires `source.isPlayer()` and the target block entity's
+  `hasPermissions(player, true)`.
+
+Address argument format (`AddressArgumentType` / `Address.Immutable.read`): **hyphen-separated
+integers**, only `-` and digits (no spaces, commas, or Brigadier integer list). Canonical form
+has leading and trailing hyphens: `-s1-s2-...-` (e.g. `-27-25-4-35-10-28-`). `dial`/`disconnect`
+first arg is `AddressArgumentType(ADDRESS_9_CHEVRON)` = **exactly 9 symbols ending in PoO `0`**
+(e.g. `-1-2-3-4-5-6-7-8-0-`). `dial` second arg is unconstrained `AddressArgumentType()` and
+accepts the printed 6-symbol 7-chevron form `-27-25-4-35-10-28-`, the 6+PoO form
+`-27-25-4-35-10-28-0-` (7-chevron), the 7-symbol extragalactic 8-chevron form
+`-1-35-6-31-15-28-32-`, or a 9-chevron address. `StargateNetwork` is server-global (stored on
+overworld `DataStorage`), so console-origin `dial`/`disconnect` works for gates in any dimension
+via their 9-chevron ID from `getAllStargates <dim>` — the console does not need to be in the
+gate's dimension.
+
+Exact console dial example (target = §3.2 Overworld address `[27,25,4,35,10,28]` + PoO; first arg
+is the dialing gate's 9-chevron ID from `getAllStargates`, shown as an example-format ID — replace
+with the real value printed by `getAllStargates`):
+
+```sh
+# format: doomgate stargateNetwork dial -s1-s2-s3-s4-s5-s6-s7-s8-0- -27-25-4-35-10-28-0- true
+doomgate stargateNetwork dial -1-2-3-4-5-6-7-8-0- -27-25-4-35-10-28-0- true
+# second arg also accepts the 6-symbol printed form (7-chevron):
+doomgate stargateNetwork dial -1-2-3-4-5-6-7-8-0- -27-25-4-35-10-28- true
+```
 
 Surviving commands usable for gate verification:
 
 | Command (exact literals) | Use / expected |
 |---|---|
-| `doomgate stargateNetwork address minecraft:the_nether` (also `minecraft:overworld`, `minecraft:the_end`) | Prints 7-chevron galactic address (`Address of Dimension ... is ...`); expect nether `-27-23-4-34-12-28-`, overworld `-27-25-4-35-10-28-`. Permission 2. |
-| `doomgate stargateNetwork extragalacticAddress minecraft:the_nether` | Prints 7-symbol extragalactic address (used for 8-chevron dial): nether `-1-35-6-31-15-28-32-`. |
-| `doomgate stargateNetwork getAllStargates <dimension>` | Lists gates in dimension with 9-chevron gate address + coordinates; use to obtain `<stargate_address>` and to check break/unregister. |
-| `doomgate stargateNetwork dial <stargate_address> <address> <do_kawoosh>` | Insta-dial: first arg is dialing gate's 9-chevron address from `getAllStargates` (must include `0`), second is target 7/8-chevron address (printed form or with `-0-` appended), third `true|false` kawoosh. Example shape: `doomgate stargateNetwork dial <9-addr-from-getAllStargates> -27-23-4-34-12-28- true`. Expect `recent feedback: ... connection established...` and gate connects; `false` kawoosh skips kawoosh. |
-| `doomgate stargateNetwork disconnect <stargate_address> <bypass>` | Closes connection; `bypass=false` normal disconnect, `true` bypasses forming check. Expect `recent feedback: ... connection ended...`. |
-| `doomgate stargateNetwork version` | Prints network version integer (perm 0); confirms command tree loaded. |
-| `doomgate stargateNetwork settings get` | Prints `randomizeAddresses`, `generateRandomSolarSystems`, `randomAddressFromSeed`, `primaryStargatePriority`; expect `generateRandomSolarSystems: true` default. |
-| `doomgate stargateNetwork forceStellarUpdate` | Runs stellar update after planet strip; expect success message and **no errors** in log; confirm network still lists gates. |
-| `doomgate stargateNetwork settings <randomizeAddresses|generateRandomSolarSystems|randomAddressFromSeed> set <true|false>`; `... primaryStargatePriority set <bool>`; `... primaryStargate set|unset|get <dimension> [<9-address>]` | Optional settings smoke; verify responses, restore defaults. |
-| `doomgate transporterNetwork getAllTransporters <dimension>`, `doomgate transporterNetwork reload`, `doomgate transporterNetwork version` | If transporters kept: list/verify ring blocks and reload/version respond. |
-| `doomgate debugInfo` | Console dump of Universe SpaceLocations/AddressRegions/Galaxies + Stargate/Transporter networks; verify no exception and only `terra`/`nether`/`end` regions (plus generated if any). |
-| `doomgate protection set|unset <pos>` | Player-only (needs `source.isPlayer()`), optional; confirms command still parses. |
-| `doomgate gene add <ancient|inherited|artificial> <target>` / `doomgate gene remove <target>` | Registered (mob/gene capabilities may be stripped); check tab completion only; not a gate test. |
+| `doomgate stargateNetwork address minecraft:the_nether` (also `minecraft:overworld`, `minecraft:the_end`) | Prints 7-chevron galactic address (`Address of Dimension ... is ...`); expect nether `-27-23-4-34-12-28-`, overworld `-27-25-4-35-10-28-` (valid while `randomizeAddresses=false`; see §3.2 condition). Permission 2. |
+| `doomgate stargateNetwork extragalacticAddress minecraft:the_nether` | Prints 7-symbol extragalactic address (used for 8-chevron dial): nether `-1-35-6-31-15-28-32-`. Permission 2. |
+| `doomgate stargateNetwork getAllStargates <dimension>` | Lists gates in dimension with 9-chevron gate address + coordinates; use to obtain `<stargate_address>` and to check break/unregister. Permission 2. |
+| `doomgate stargateNetwork dial <stargate_address> <address> <do_kawoosh>` | Insta-dial: first arg is dialing gate's 9-chevron address from `getAllStargates` (9 symbols incl. PoO `0`), second is target 7/8/9-chevron address (hyphen-int; see exact example above), third `true|false` kawoosh. Works console-globally for gates in any dimension. Expect `recent feedback: ... connection established...` and gate connects; `false` kawoosh skips kawoosh. Permission 2. |
+| `doomgate stargateNetwork disconnect <stargate_address> <bypass>` | Closes connection; `bypass=false` normal disconnect, `true` bypasses forming check. Expect `recent feedback: ... connection ended...`. Permission 2. |
+| `doomgate stargateNetwork version` | Prints network version integer (**perm 0**); confirms command tree loaded. |
+| `doomgate stargateNetwork settings get` | Prints `randomizeAddresses`, `generateRandomSolarSystems`, `randomAddressFromSeed`, `primaryStargatePriority` (**perm 0**); expect `generateRandomSolarSystems: true` and `randomizeAddresses: false` defaults. |
+| `doomgate stargateNetwork forceStellarUpdate` | Runs stellar update after planet strip; expect success message and **no errors** in log; confirm network still lists gates. Permission = `server.stellar_update_permissions` config (default 2, range 0..4). |
+| `doomgate stargateNetwork settings <randomizeAddresses|generateRandomSolarSystems|randomAddressFromSeed> set <true|false>`; `... primaryStargatePriority set <bool>`; `... primaryStargate set|unset|get <dimension> [<9-address>]` | Optional settings smoke; verify responses, restore defaults (`randomizeAddresses=false`). Permission 2. |
+| `doomgate transporterNetwork getAllTransporters <dimension>`, `doomgate transporterNetwork reload`, `doomgate transporterNetwork version` | If transporters kept: list/verify ring blocks and reload/version respond (`version` perm 0, others perm 2). |
+| `doomgate debugInfo` | Console dump of Universe SpaceLocations/AddressRegions/Galaxies + Stargate/Transporter networks; verify no exception and exactly 3 datapack regions (`terra`/`nether`/`end`; no generated/planet regions), zero `Could not assign`. Permission 2. |
+| `doomgate protection set|unset <pos>` | Player-only (needs `source.isPlayer()` + block-entity permissions), optional; confirms command still parses. Permission 2. |
+| `doomgate gene <target> add <ancient|inherited|artificial>` / `doomgate gene <target> remove` | **Correct arg order: entity target precedes `add`/`remove`.** Registered (mob/gene capabilities may be stripped); check tab completion only; not a gate test. Permission 2. |
 
 If P2b changed `CommandInit`, verify literals were not renamed away from the table above; any
 removal must be recorded as an intentional delta, not a silent break.
@@ -463,7 +545,10 @@ Spot-check the rebalanced core recipes explicitly: `classic_stargate_ring_block`
 materialization crystal, `classic_stargate_base_block` uses transfer+communication+control
 crystals, `classic_dhd` uses 3 stone_button + 4 zanite + communication crystal + redstone, and
 crystallizing `transfer_crystal.json` uses `minecraft:water` 100. Confirm tags no longer require
-removed `#doomgate:naquadah*`/trinium items.
+removed `#doomgate:naquadah*`/trinium items. The same dangling-ref sweep applies to `#c:` umbrella
+tags under `data/c/tags/item/{buckets,ingots,nuggets,purified_ores,raw_materials}.json` (criterion
+23) — the Python script above only scans `data/doomgate/tags`, so grep `data/c/tags` separately:
+`git grep -nE 'naquadah|naquadria|trinium' -- src/main/resources/data/c/tags/item` must be 0.
 
 ---
 
@@ -478,15 +563,23 @@ removed `#doomgate:naquadah*`/trinium items.
 - [ ] 7. Main jar SHA-256 recorded (`/tmp/doomgate-sj-jar.sha256`) and attached to the verification report.
 - [ ] 8. Fresh-world `runServer` reaches `Done (` before timeout and logs show `doomgate` loaded with no fatal mod-load error.
 - [ ] 9. Freshly generated `run/config/doomgate-common.toml` has `disable_energy_requirements = true` and source default is `true` (or verified FE substitute option b exists and is tested).
-- [ ] 10. Boot log has zero planet-dimension, missing-item/recipe, missing entity/item/fluid registry, and datapack-parse ERROR signatures; no crash report; every remaining ERROR triaged.
+- [ ] 10. Boot log has zero planet-dimension, missing-item/recipe, missing entity/item/fluid registry, and datapack-parse ERROR signatures; zero `Could not assign Space Location` and zero `Could not assign Address Region`; no crash report; every remaining ERROR triaged.
 - [ ] 11. In-game: classic 7×7 gate (14 ring + 9 chevron + 1 base; 23 ring parts after assembly) assembles, DHD opens and connects; wrong/obstructed setup refuses assembly.
 - [ ] 12. DHD dial Overworld→Nether works: symbol + PoO click flow locks 7th chevron, center button dials, kawoosh forms, wormhole opens, player travels to Nether and returns in creative (or configured survival).
 - [ ] 13. Reverse Nether→Overworld dial works; cross-dim travel both ways verified; optional 8-chevron/9-chevron dial tested or documented as not run.
 - [ ] 14. Unknown and incomplete addresses return error feedback with no kawoosh/crash and gate returns IDLE; duplicate symbol rejected.
 - [ ] 15. Iris install/close/open/blocked-travel verified if iris content survives; otherwise recorded N/A (stripped) with evidence.
 - [ ] 16. Transporter rings place/connect/transport verified if transporter content survives; otherwise recorded N/A (stripped) with evidence.
-- [ ] 17. Gate break cleanup verified: disconnect, break one part, remaining structure/entity removed and gate unregistered; connected-break refusal confirmed.
-- [ ] 18. Commands smoke passes (`stargateNetwork address|extragalacticAddress|getAllStargates|dial|disconnect|version|settings get|forceStellarUpdate`, `debugInfo`; transporter commands if kept); regression greps clean and Python `doomgate:` id resolution reports `MISSING 0`.
+- [ ] 17. Gate break cleanup verified: connected-break refused while connected (default `can_break_connected_stargate=false`), then disconnect + break one part removes remaining structure/entity and unregisters gate; optional config-enabled break-while-open recorded VERIFY-IN-SMOKE if tested.
+- [ ] 18. Commands smoke passes (`stargateNetwork address|extragalacticAddress|getAllStargates|dial|disconnect|version|settings get|forceStellarUpdate`, `debugInfo`; transporter commands if kept); `settings get` recorded with `randomizeAddresses: false` before relying on hardcoded dial sequences; `debugInfo` shows exactly 3 datapack regions and zero `Could not assign`; regression greps clean and Python `doomgate:` id resolution reports `MISSING 0`.
+- [ ] 19. **EMI plugin check:** main jar contains `DoomgateEmiPlugin`, `DoomgateEmiCategories`, `CrystallizingEmiRecipe` classes (EMI is `compileOnly`, so server boot does not load them); zero `liquidiz` refs in `src/main/java/io/github/lo3chan/doomgate/compat/emi/` and no `LiquidizingEmiRecipe`; `CRYSTALLIZING`/`ADVANCED_CRYSTALLIZING` categories/workstations kept; no JEI plugin required. Manual client with EMI present: Doomgate crystallizing + advanced crystallizing categories appear with recipes and no empty liquidizing categories; no client crash. If EMI is not in the test client, record static-only + manual not run.
+- [ ] 20. **Positive zero-planet / stub-binding boot check:** boot log contains `Space Locations registered`, `Datapack Address Regions registered`, `Address Regions generated`; zero planet dimension names (`doomgate:(abydos|athos|cavum_tenebrae|chulak|destiny|lantea|rima|tollan|unitas)`); zero `Could not assign Space Location` and zero `Could not assign Address Region`. (At `76a08b7` there are no per-dimension INFO assignment lines — `Added Address Region` is DEBUG — so positive binding of overworld/nether/end stubs to `terra/nether/end` regions is confirmed via §4 `address` command outputs and `debugInfo`, recorded in the report.)
+- [ ] 21. **Cartouche address tables:** `data/doomgate/doomgate/address_table/cartouche_overworld.json` and `cartouche_buried_gate.json` are either (a) present and non-empty with vanilla dimension entries (`minecraft:overworld`/`the_nether`/`the_end`, expected P2b rewrite), zero `abydos`/`sgjourney:` refs, and load without errors, or (b) cleanly deleted with no dangling references and no parse errors. Empty/dead-abydos tables fail.
+- [ ] 22. **`runData` bootstrap:** `./gradlew runData --console=plain` succeeds post-strip; no `naquadah`/`trinium` configured or placed features regenerated (no `stone_naquadah_spire`/`blackstone_naquadah_spire` under `src/generated/resources/`); `FeatureInit`/`PlacedFeatureInit` spire bootstrap refs and the 4 static spire JSONs removed; datagen bootstrap references no deleted ore blocks.
+- [ ] 23. **`#c:` umbrella tags:** `data/c/tags/item/{buckets,ingots,nuggets,purified_ores,raw_materials}.json` contain zero plain (non-`required:false`) dangling refs to removed naquadah/trinium tags (trimmed/removed or marked optional); `git grep -nE 'naquadah|naquadria|trinium' -- src/main/resources/data/c/tags/item` = 0; tags load with no boot/datapack errors.
+- [ ] 24. **Full recipe substitutions:** SJ-BALANCE table recipes exist post-strip (`classic_stargate_*`, `classic_dhd`, `crystal_base`, `crystallizer`, all 15 fluid-only `crystallizing/*` + `advanced_crystallizing/*` water/lava recipes, iris remaps); zero `naquadah|naquadria|trinium` content hits in `data/doomgate/recipe/**/*.json` (legacy `*_iris`/`naquadah_*` filenames acceptable only if content uses surviving ids); `CrystallizingRecipe.java` default-fluid flip (`WATER`/`LAVA`) verified; recipe `type` strings are `doomgate:*`.
+- [ ] 25. **FE-disabled stability past kawoosh:** with default `disable_energy_requirements=true` verified at server start, dial → kawoosh → travel completes and the wormhole stays open past kawoosh and through travel with no `NOT_ENOUGH_POWER` and no mid-connection power-related drop (`REQUIRE_ENERGY=false` is read statically at class init in `AbstractStargateEntity`).
+- [ ] 26. **Client/asset smoke:** `./gradlew runClient` boots to world without crash; classic gate/ring/chevron/base/DHD and substituted item models/textures load; client log has zero missing-model/missing-texture/`Unable to load model` errors for `doomgate`; NBT palette scrub (§5.1) clean.
 
 ---
 
@@ -494,7 +587,8 @@ removed `#doomgate:naquadah*`/trinium items.
 
 SJ ships **0 gametests** (only 2 JUnit classes). Adding one is **OPTIONAL**, but recommended if a
 Classic gate template is safe: it proves headless gate forming/dialing against the stripped tree.
-Mark the result clearly as optional in the report.
+Mark the result clearly as optional in the report. Effort: low/moderate for Test 1 (template load);
+moderate for single-gate feedback-code Test 2; **high** for a real two-gate `OPEN` proof.
 
 Feasible sketch using the existing Classic template:
 
@@ -513,14 +607,20 @@ Feasible sketch using the existing Classic template:
   `ClassicStargateEntity`/`AbstractStargateEntity`; fetch DHD at `(5,1,2)` — assert
   `ClassicDHDEntity`; assert DHD has a stargate receiver / no error feedback; assert gate is
   present in `StargateNetwork` / `getAllStargates` list.
-- Test 2 (headless dial proof, optional/if structure pair available): either add a small dedicated
-  test NBT containing two assembled classic gates + DHDs, or build a second gate at an offset via
-  `helper.setBlock` using the 24-cell pattern and trigger assembly (more code), then encode the
-  target's 7-chevron symbols `27,23,4,34,12,28,0` through the DHD/`dhdEngageSymbol` and call
-  `engageStargate`; `helper.succeedWhen` connection state `OPEN`/wormhole open after the kawoosh
-  ticks. If only one gate template is practical, test dialing an unknown 7-chevron address
-  `-1-2-3-4-5-6-0-` returns `INVALID_ADDRESS` and self-dial returns `SELF_DIAL` — still proves
-  the stripped dialing path headlessly.
+- Test 2 (headless dial proof, optional/if structure pair available): **a single-gate template
+  cannot prove `OPEN`** by dialing a cross-dimension target: with only the Overworld template and
+  no Nether gate, dialing `27,23,4,34,12,28,0` ends in `NO_STARGATES`/`NO_DIMENSIONS`, not a
+  connection. Full `OPEN` proof therefore requires **two gates** (add a second assembled gate +
+  DHD via a dedicated test NBT or `helper.setBlock` using the 24-cell pattern and assembly
+  trigger, then dial the second gate's dimension/region address and `helper.succeedWhen` state
+  `OPEN`/wormhole open past kawoosh) — higher effort; mark optional/not-run if time-constrained.
+  With one gate only, test the dialing-path feedback codes honestly:
+  - unknown 7-chevron address `-1-2-3-4-5-6-0-` → `INVALID_ADDRESS`;
+  - dialing the gate's **own AddressRegion** 7-chevron address (Overworld `[27,25,4,35,10,28]` +
+    PoO `0`) → `SAME_SYSTEM_DIAL` (not `SELF_DIAL`; `Dialing.java:129-130`);
+  - dialing the gate's **own 9-chevron address** → `SELF_DIAL` (`StargateNetwork.createConnection`,
+    line ~618). `SELF_DIAL` is specifically dialing the same gate, not own-region dialing.
+  This still exercises the stripped dialing path headlessly without needing a second structure.
 - Run: `timeout 600 ./gradlew runGameTestServer --console=plain`, then **grep the pass line**
   `All .* required tests passed` (Gradle can exit 0 with zero registered tests:
   `IllegalArgumentException: No test functions were given!`). No `build.gradle` change needed;
