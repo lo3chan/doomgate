@@ -180,8 +180,8 @@ the 414 figure in the brief is slightly stale). Proposed SJ fork pair = **465 di
 not late netherite/End.**
 - Avoids End/BetterEnd/Galosphere for the first pair (only optional late iris uses thallasium/palladium);
   reachable in Overworld + Aether + early/mid Create.
-- Requires Aether ambrosium/zanite (100 + 4) and Create brass/PRQ (132 brass + 14 PRQ + 25 mB water
-  crystal works), so the 20-player hard server gets a cooperative mid-game goal instead of either a
+- Requires Aether ambrosium/zanite (100 + 4) and Create brass/PRQ (132 brass + 14 PRQ + 25 crystal_base /
+  2,500 mB water crystal works), so the 20-player hard server gets a cooperative mid-game goal instead of either a
   trivial iron/gold teleporter or an End-locked luxury. At 20 players pooling resources, 465 items /
   27 diamonds is ~1–2 mining sessions plus an Aether trip and a Create line.
 - Gate pair is comparable to clean-room v1, preserving the clean-room balance promise while making SJ's
@@ -312,7 +312,7 @@ Breakdown of the 455:
    20-player server, but extra gates are cheap once brass/ambrosium farms exist; 225 items/gate).
    Galosphere `allurite`/`lumiere`/`palladium` and BetterEnd metals are distinct tiers; only optional
    trinium/steel irises use BetterEnd/Galosphere so first gate is not End-locked.
-5. **Crystal-works gatekeeping.** 25 crystal_base + 500 mB? (2,500 mB water) and a one-time crystallizer
+5. **Crystal-works gatekeeping.** 25 crystal_base + 2,500 mB water and a one-time crystallizer
    (needs blaze powder + reaction chamber) are a hidden single point of failure. Recipe `crystallizer`
    itself was naq-gated in SJ; §3 remaps it. If a player lacks blaze powder they cannot make crystals
    even with all gate blocks; consider documenting reaction_chamber (blaze powder) in Patchouli/EMI.
