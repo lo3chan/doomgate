@@ -93,9 +93,9 @@ work for any gate in that dimension. Still confirm the live value first:
       `randomizeAddresses: false` and `generateRandomSolarSystems: true`. If `randomizeAddresses`
       is `true`, do **not** use the table below: get the actual symbols with
       `/doomgate stargateNetwork address <dimension>` and use those. The Classic DHD screen has
-      no on-screen "local address" text readout — use the command output (or the gate's
-      symbols/tooltips) to confirm the real address; do not copy example addresses blindly if
-      configs differ.
+      no on-screen "local address" text readout — use the
+      `/doomgate stargateNetwork address <dimension>` command output to confirm the real
+      address; do not copy example addresses blindly if configs differ.
 
 Known 7-chevron addresses (click the 6 symbols in order, then Point of Origin `0`):
 
@@ -120,64 +120,108 @@ not dial yet.
       allows it) to gate A. Expected: return to the Overworld gate A.
 - [ ] **Reverse dial Nether → Overworld:** at gate B's DHD click `27, 25, 4, 35, 10, 28, 0`,
       reopen, click the centre dial button; walk through to gate A and return in creative.
-- [ ] *(Optional)* **8-chevron dial:** from Overworld click Nether extragalactic address
-      `1, 35, 6, 31, 15, 28, 32, 0` (7 symbols + PoO = 8-chevron), reopen, centre dial. Expected:
-      connection establishes. If skipped, record "not run". (7/8-chevron between two gates in
+- [ ] *(Optional, config-gated — cannot succeed under shipped defaults)* **8-chevron dial within
+      a galaxy:** Overworld and Nether are different regions in the same `milky_way` galaxy, so
+      an 8-chevron address there is `INTERSTELLAR`, and the default
+      `server.allow_interstellar_8_chevron_addresses = false` rejects it with
+      "8-rune locksocket address can't dial within the same Galaxy"
+      (`INVALID_8_CHEVRON_ADDRESS`), gate resets, no kawoosh. To test success, **first** set
+      `allow_interstellar_8_chevron_addresses = true` under `[server]` in
+      `config/doomgate-common.toml` (full key `server.allow_interstellar_8_chevron_addresses`,
+      default `false`) and restart the world/server. Then from Overworld click Nether
+      extragalactic address `1, 35, 6, 31, 15, 28, 32, 0` (7 symbols + PoO = 8-chevron),
+      reopen, centre dial. Expected: connection establishes. If you skip the config change,
+      record "not run" (or test the default rejection: expect "8-rune locksocket address can't
+      dial within the same Galaxy", gate resets, no kawoosh). (7-chevron between two gates in
       the same region is rejected with "Cannot dial the same Solar System"; use a 9-chevron
       gate ID if testing same-dimension gates.)
 
 - **Failure:** no kawoosh / no lock after centre click; "Doom Dialer does not have enough
-  energy" or `NOT_ENOUGH_POWER` (energy config not disabled as expected); "Dialed Solar System
-  has no Doomgates" / "no Dimensions" (gate B missing, wrong dimension/address, or server
-  state); "No Region with this Address found" (wrong symbols, or `randomizeAddresses=true`);
-  travel sends you to void/wrong place or connection drops mid-travel; gate stuck open. Save the
-  log (section 9) if any of these occur.
+  energy" or "Not enough power (%s required)" (`NOT_ENOUGH_POWER`, energy config not disabled as
+  expected); "Dialed Solar System has no Doomgates" / "Dialed Solar System has no Dimensions"
+  (gate B missing, wrong dimension/address, or server state); "Invalid Address (No Region with
+  this Address found)" (wrong symbols, or `randomizeAddresses=true`); "8-rune locksocket
+  address can't dial within the same Galaxy" (`INVALID_8_CHEVRON_ADDRESS`, 8-chevron while
+  `allow_interstellar_8_chevron_addresses=false`); travel sends you to void/wrong place or
+  connection drops mid-travel; gate stuck open. Save the log (section 9) if any of these occur.
 
 ## 5. Error feedback (bad addresses)
 
 - [ ] At a DHD enter unknown 7-chevron `1, 2, 3, 4, 5, 6, 0` (screen auto-closes), reopen,
-      centre click. Expected red feedback "No Region with this Address found"
+      centre click. Expected red feedback "Invalid Address (No Region with this Address found)"
       (`INVALID_ADDRESS`), no kawoosh, gate returns idle.
-- [ ] Clear/reset, then enter only `1, 2` and press centre. Expected incomplete-address feedback
-      ("Too short" / dialing aborted), no kawoosh, gate resets.
-- [ ] Click a symbol you already entered. Expected "Symbol is already encoded".
+- [ ] Clear/reset, then enter only `1, 2` and press centre. Expected red feedback
+      "Incomplete Address (Too short)" (address shorter than 7 symbols), no kawoosh, gate resets.
+- [ ] Click a symbol you already entered. Expected "Symbol <n> is already encoded" (exact
+      template `Symbol %s is already encoded`; the offending symbol number is included).
 - **Failure:** crash, gate stays in a dialing/open state with no error, kawoosh still forms on an
   invalid address, or no chat/actionbar feedback.
 
 ## 6. Controls and cleanup
 
-- [ ] **Disconnect via DHD:** while a connection is open, click the centre dial button (or
-      use `/doomgate stargateNetwork disconnect <gate-9-address> false`). Expected: connection
-      ends, both gates close, wormhole disappears. Failure: nothing happens or gate remains
-      open.
+- [ ] **Disconnect via DHD (primary path):** while a connection is open after dialing A→B,
+      go to the **dialing gate's** DHD (gate A) and click the centre dial button. Expected:
+      connection ends, both gates close, wormhole disappears. By default
+      `server.end_connection_from_both_ends = false`, so clicking the **target** gate B's DHD
+      centre button does not disconnect: it reports "Doomgate cannot be disconnected from this
+      side" (`WRONG_DISCONNECT_SIDE`). Failure: nothing happens or gate remains open.
+- [ ] **Disconnect via command:**
+      `/doomgate stargateNetwork disconnect <stargate_address> <bypass>` — first arg is the
+      9-chevron gate ID, second is `true|false`. Use the **dialing** gate's ID with `false`
+      (e.g. `/doomgate stargateNetwork disconnect <gate-A-9-address> false`); for the **target**
+      gate use `true` to bypass the side check (e.g.
+      `/doomgate stargateNetwork disconnect <gate-B-9-address> true`). Expected: feedback
+      "Doomgate disconnected", both gates close. While the wormhole is still forming
+      (`getOpenTime() <= 0`), a non-bypass `false` call reports "Cannot disconnect Doomgate
+      while a Connection is forming" (`CONNECTION_FORMING`); `true` bypasses both the side and
+      forming checks.
 - [ ] **Iris (kept in this fork):** right-click an assembled gate with `doomgate:copper_iris`
       (or iron/golden/diamond/netherite/naquadah/trinium/bronze/steel iris). Expected: installed
       and **closed immediately**; walking into the closed gate gives "Travel blocked by Iris"
       and does not teleport. Put a `doomgate:basic_interface` near/adjacent, Shift + right-click
-      to cycle its mode to **Iris**, then apply redstone: signal 8–15 opens, 1–7 closes. Verify
-      closed blocks travel and open allows it. Failure: missing iris item/recipe, second iris
-      says "Doomgate already has an Iris", travel passes while closed, interface has no Iris mode
-      or redstone has no effect.
+      it **with an empty hand** to cycle its mode to **Iris**, then apply redstone to the
+      interface: signal 1–7 closes, 8–15 opens. Verify closed blocks travel and open allows it.
+      Failure: missing iris item/recipe, second iris says "Doomgate already has an Iris",
+      travel passes while closed, interface has no Iris mode or redstone has no effect.
 - [ ] **Transporter rings (kept in this fork):** place two `doomgate:goauld_transport_rings`
-      blocks ~10 blocks apart in the Overworld at the same y. Right-click each to open its ring
-      screen and insert the crystals prompted (centre: `materialization_crystal`; side slots:
-      `energy_crystal` / `control_crystal` / `communication_crystal` as shown by tooltips). Use
-      `doomgate:goauld_ring_remote` (right-click to transport) or a nearby
-      `doomgate:goauld_ring_panel` to start transport. Expected: player teleports between the
-      two ring sets; `/doomgate transporterNetwork getAllTransporters minecraft:overworld` lists
-      both blocks. Failure: no teleport, missing item/block, "not connected"/"no transporter in
-      range", error in log.
-- [ ] **Break cleanup:** (1) while a gate is **connected** (default
-      `can_break_connected_stargate = false`), try breaking a ring/chevron/base block with a
-      pickaxe. Expected: block **refuses to break**, structure intact, connection stays open.
-      (2) disconnect the gate (DHD centre button or command), then break one ring/chevron part
-      (or the base). Expected: gate drops its item, remaining gate blocks are removed, the gate
-      no longer appears in `/doomgate stargateNetwork getAllStargates <dim>`, and its DHD says
-      "No Doomgate connected" (or "No Doomgate …"). Failure: connected gate breaks under default
-      config (bug); after disconnect/break orphan `classic_ring`/`classic_stargate` blocks remain
-      or the gate still appears in network listings. *(Optional/config-dependent: only with
-      `can_break_connected_stargate=true`, breaking while open should close/terminate the
-      connection and unregister the gate; record as not run unless testing that config.)*
+      blocks ~10 blocks apart in the Overworld at the same y. **Same-dimension transport needs
+      no crystals**; crystals are optional (the centre slot's `materialization_crystal` only
+      enables **interdimensional** transport; side slots accept any supported non-large crystal
+      such as `energy_crystal` / `control_crystal` / `communication_crystal` or transfer/memory
+      crystals). To transport: stand within **16 blocks** of a ring and right-click while
+      holding `doomgate:goauld_ring_remote` (beyond 16 blocks it says "No Transport Rings
+      Nearby"); or place a `doomgate:goauld_ring_panel` within range, open its screen, and
+      press the **Start Transport** button (merely placing the panel nearby does nothing).
+      Expected: player teleports between the two ring sets;
+      `/doomgate transporterNetwork getAllTransporters minecraft:overworld` lists both blocks.
+      Failure: no teleport, missing item/block, "No Transport Rings Nearby" / "No Transporter in
+      range" / "Ring Panel is not connected to Transport Rings", error in log.
+- [ ] **Break cleanup — survival connected refusal (survival only):** while a gate is
+      **connected**, switch temporarily to survival (`/gamemode survival`) and use a pickaxe on a
+      ring/chevron/base block. Under the default `server.can_break_connected_stargate = false`,
+      expected: block **refuses to break** (zero break progress via `getDestroySpeed = -1.0F`),
+      structure intact, connection stays open. Switch back to creative afterward.
+- [ ] **Break cleanup — disconnected gate:** disconnect first (dialing gate's DHD centre button
+      or command above), then break one ring/chevron part (or the base) in either mode.
+      Expected: gate is removed and unregistered (no longer appears in
+      `/doomgate stargateNetwork getAllStargates <dim>`), its DHD says "Doom Dialer is not
+      connected to a Doomgate", and in **survival** it drops its gate item (in creative the
+      creative insta-break marks the item as dropped, so no item drops). **Failure:** in
+      survival the block breaks while connected under the default config (bug); after any break
+      the connection stays open, orphan `classic_ring`/`classic_stargate` blocks remain, or the
+      gate still appears in network listings; post-break DHD does not say "Doom Dialer is not
+      connected to a Doomgate".
+- [ ] **Break cleanup — creative connected break (destructive, do last):** on a fresh
+      **connected** gate in **creative**, hardness is bypassed, so mining any ring/chevron/base
+      block **does break the gate** — this is expected, not a bug. Expected: the connection ends
+      (wormhole disappears, both gates close), all remaining gate blocks are removed, and the
+      gate is unregistered (gone from `/doomgate stargateNetwork getAllStargates <dim>`); its
+      DHD then says "Doom Dialer is not connected to a Doomgate"
+      (`message.doomgate.dhd.error.not_connected_to_stargate`). Do not count this creative break
+      as a "connected gate breaks" failure. *(Optional/config-dependent: only with
+      `can_break_connected_stargate = true`, breaking while open in survival should
+      close/terminate the connection and unregister the gate; record as not run unless testing
+      that config.)*
 
 ## 7. Commands smoke (OP / server console)
 
@@ -205,8 +249,12 @@ In chat prefix with `/`; in server console omit the `/`. Permission 2 unless not
       /doomgate stargateNetwork dial -1-2-3-4-5-6-7-8-0- -27-25-4-35-10-28-0- true
 
       Expected: feedback "connection established" and the gate connects; `false` skips kawoosh.
-- [ ] `/doomgate stargateNetwork disconnect <stargate_address> false` (use `true` to bypass a
-      forming connection) → feedback "connection ended", gate closes.
+- [ ] `/doomgate stargateNetwork disconnect <stargate_address> false` (from the **dialing**
+      side only; for the **target** side use `true` to bypass the side check) → feedback
+      "Doomgate disconnected", gate closes. `true` bypasses both the side check and the
+      forming-connection check; `false` on the target gives "Doomgate cannot be disconnected
+      from this side", and `false` while forming gives "Cannot disconnect Doomgate while a
+      Connection is forming".
 - [ ] `/doomgate gene <target> add <ancient|inherited|artificial>` and
       `/doomgate gene <target> remove`: **syntax reminder — `<target>` (entity selector) comes
       before `add`/`remove`**; e.g. `gene @e[type=minecraft:pig,limit=1] add ancient`. Syntax/tab
@@ -240,12 +288,12 @@ Copy this table into your reply and fill Pass/Fail plus any exact error text/log
 | 3. Build gate B in Nether | | |
 | 4. Dial A→B, kawoosh, travel + return | | |
 | 4. Reverse dial B→A, travel both ways | | |
-| 4. Optional 8-chevron dial | | |
+| 4. Optional 8-chevron dial (config-gated) | | |
 | 5. Unknown / incomplete / duplicate symbol | | |
-| 6. Disconnect (DHD or command) | | |
+| 6. Disconnect (dialing-side DHD; command side/bypass) | | |
 | 6. Iris install / close / open / block travel | | |
-| 6. Transporter rings + remote/panel | | |
-| 6. Connected-break refused; disconnect + break cleanup | | |
+| 6. Transporter rings + remote/panel (same-dim, no crystals needed) | | |
+| 6. Break: survival connected refusal; creative connected break/cleanup | | |
 | 7. Commands smoke (`settings get`, `address`, `dial`, `gene` syntax) | | |
 | 8. EMI Crystallizer / Advanced Crystallizer | | |
 
