@@ -14,6 +14,7 @@ import io.github.lo3chan.doomgate.init.ModDialer;
 import io.github.lo3chan.doomgate.stargate.ConnectionManager;
 import io.github.lo3chan.doomgate.stargate.GateAddressing;
 import io.github.lo3chan.doomgate.stargate.GateState;
+import java.lang.reflect.Field;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
@@ -31,9 +32,15 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  *
  * <p>Headless server truth only: GUI layout, screen widgets, and packet rendering are not
  * exercised here. Rings are built block-by-block (same pattern as {@link RingGameTests})
- * in unique relative Y bands (160, 172, 184/196, 208/220) so no two instances overlap in
+ * in unique relative Y bands (150, 160, 172, 184/196, 208/220) so no two instances overlap in
  * the shared GameTest world. Pair/dial tests idle 40 ticks first to stay out of the
  * persistence GameTest's synchronous cleanup window (same rule as GateLifecycleGameTests).
+ * The Wave-5 review follow-up tests (break teardown, timeout status, extend) reuse the
+ * 160/172, 184/196 and 208/220 bands late (idle 100) after the original tests owning those
+ * bands have finished and cleaned up, avoiding the near-build-height band ceiling (~371
+ * relative; see IPBridgeGameTests class javadoc). The timeout test forces expiry via
+ * reflection on GateBlockEntity's private openUntilGameTime (test-only; no production
+ * setter exists) and invokes the dialer tick once so it observes the mutated expiry.
  */
 @GameTestHolder("doomgate")
 @PrefixGameTestTemplate(false)
@@ -281,6 +288,213 @@ public final class DialerGameTests {
                     cleanup(helper, center, expectedAddress);
                 })
                 .thenSucceed();
+    }
+
+    /** SPEC §7/§12: breaking the bound DHD while OPEN closes both gate ends and the connection. */
+    @GameTest(template = "empty", timeoutTicks = 600)
+    public static void breaking_bound_dialer_closes_gate(GameTestHelper helper) {
+        BlockPos centerA = new BlockPos(0, 184, 2);
+        BlockPos centerB = new BlockPos(0, 196, 2);
+        BlockPos dialerPos = new BlockPos(0, 189, 3);
+
+        helper.startSequence()
+                .thenIdle(100) // earlier tests owning bands 184/196 are done and cleaned up
+                .thenExecute(() -> {
+                    placeRing(helper, centerA, Direction.NORTH);
+                    placeRing(helper, centerB, Direction.NORTH);
+                    helper.setBlock(dialerPos, ModDialer.DHD_BLOCK);
+                })
+                .thenIdle(6)
+                .thenExecute(() -> {
+                    DoomDialerBlockEntity dialer = helper.getBlockEntity(dialerPos);
+                    GateBlockEntity beA = masterBE(helper, centerA);
+                    GateBlockEntity beB = masterBE(helper, centerB);
+                    String addressB = expectedAddress(helper, centerB);
+                    helper.assertTrue(dialer.isLinked(), "dialer should link to gate A");
+                    helper.assertTrue(beA.isFormed() && beB.isFormed(), "both rings should form");
+                    DialingSequence sequence = new DialingSequence(dialer);
+                    int[] runes = RuneAddress.parse(addressB).runes();
+                    for (int i = 0; i < RuneAddress.RUNE_COUNT; i++) {
+                        helper.assertTrue(sequence.onRunePressed(runes[i]) == DialerStatus.RUNE_ACCEPTED,
+                                "rune " + i + " should be accepted");
+                    }
+                    helper.assertTrue(sequence.onDial() == DialerStatus.DIALING,
+                            "dial should begin DIALING");
+                })
+                .thenIdle(GateState.KAWOOSH_TICKS + 8)
+                .thenExecute(() -> {
+                    GateBlockEntity beA = masterBE(helper, centerA);
+                    GateBlockEntity beB = masterBE(helper, centerB);
+                    String addressA = expectedAddress(helper, centerA);
+                    helper.assertTrue(beA.getState() == GateState.OPEN && beB.getState() == GateState.OPEN,
+                            "both gates should be OPEN before dialer break");
+                    ConnectionManager manager = manager(helper);
+                    helper.assertTrue(manager.lookup(addressA)
+                                    .map(r -> manager.data().findConnectionForGate(r.id()).isPresent())
+                                    .orElse(false),
+                            "connection record should exist while OPEN");
+
+                    helper.setBlock(dialerPos, Blocks.AIR); // breaking the bound DHD (§7/§12)
+                    helper.assertTrue(beA.getState() == GateState.CLOSING,
+                            "source gate should enter CLOSING when its bound dialer breaks, got " + beA.getState());
+                    helper.assertTrue(beB.getState() == GateState.CLOSING,
+                            "peer gate should enter CLOSING when the bound dialer breaks, got " + beB.getState());
+                    helper.assertTrue(manager.lookup(addressA)
+                                    .map(r -> manager.data().findConnectionForGate(r.id()).isEmpty())
+                                    .orElse(true),
+                            "connection record must be removed synchronously at teardown");
+                })
+                .thenIdle(GateState.COLLAPSE_TICKS + 4)
+                .thenExecute(() -> {
+                    GateBlockEntity beA = masterBE(helper, centerA);
+                    GateBlockEntity beB = masterBE(helper, centerB);
+                    String addressA = expectedAddress(helper, centerA);
+                    String addressB = expectedAddress(helper, centerB);
+                    helper.assertTrue(beA.getState() == GateState.IDLE, "source should collapse to IDLE, got " + beA.getState());
+                    helper.assertTrue(beB.getState() == GateState.IDLE, "peer should collapse to IDLE, got " + beB.getState());
+                    helper.assertTrue(!beA.isOpen() && !beB.isOpen(), "neither end may remain traversable");
+                    helper.assertTrue(manager(helper).lookup(addressA)
+                                    .map(r -> manager(helper).data().findConnectionForGate(r.id()).isEmpty())
+                                    .orElse(true),
+                            "connection record must stay gone after collapse");
+                    cleanup(helper, centerA, addressA);
+                    cleanup(helper, centerB, addressB);
+                })
+                .thenSucceed();
+    }
+
+    /** SPEC §6.4/§12: natural OPEN expiry transitions the dialer to TIMEOUT status. */
+    @GameTest(template = "empty", timeoutTicks = 600)
+    public static void dialer_timeout_status(GameTestHelper helper) {
+        BlockPos centerA = new BlockPos(0, 208, 2);
+        BlockPos centerB = new BlockPos(0, 220, 2);
+        BlockPos dialerPos = new BlockPos(0, 213, 3);
+
+        helper.startSequence()
+                .thenIdle(100) // earlier tests owning bands 208/220 are done and cleaned up
+                .thenExecute(() -> {
+                    placeRing(helper, centerA, Direction.NORTH);
+                    placeRing(helper, centerB, Direction.NORTH);
+                    helper.setBlock(dialerPos, ModDialer.DHD_BLOCK);
+                })
+                .thenIdle(6)
+                .thenExecute(() -> {
+                    DoomDialerBlockEntity dialer = helper.getBlockEntity(dialerPos);
+                    String addressB = expectedAddress(helper, centerB);
+                    helper.assertTrue(dialer.isLinked(), "dialer should link to gate A");
+                    DialingSequence sequence = new DialingSequence(dialer);
+                    int[] runes = RuneAddress.parse(addressB).runes();
+                    for (int i = 0; i < RuneAddress.RUNE_COUNT; i++) {
+                        sequence.onRunePressed(runes[i]);
+                    }
+                    helper.assertTrue(sequence.onDial() == DialerStatus.DIALING, "dial should begin");
+                })
+                .thenIdle(GateState.KAWOOSH_TICKS + 8)
+                .thenExecute(() -> {
+                    DoomDialerBlockEntity dialer = helper.getBlockEntity(dialerPos);
+                    GateBlockEntity beA = masterBE(helper, centerA);
+                    GateBlockEntity beB = masterBE(helper, centerB);
+                    helper.assertTrue(beA.isOpen() && beB.isOpen(), "both gates should be OPEN before expiry");
+                    helper.assertTrue(dialer.getLastStatus() == DialerStatus.OPEN,
+                            "dialer should show OPEN before expiry, got " + dialer.getLastStatus());
+                    long past = helper.getLevel().getGameTime() - 1L;
+                    forceOpenUntil(beA, past);
+                    forceOpenUntil(beB, past);
+                    // Let the dialer observe the forced expiry while the gate is still OPEN.
+                    dialer.tickServer(helper.getLevel());
+                })
+                .thenIdle(GateState.COLLAPSE_TICKS + 6)
+                .thenExecute(() -> {
+                    DoomDialerBlockEntity dialer = helper.getBlockEntity(dialerPos);
+                    GateBlockEntity beA = masterBE(helper, centerA);
+                    GateBlockEntity beB = masterBE(helper, centerB);
+                    String addressA = expectedAddress(helper, centerA);
+                    String addressB = expectedAddress(helper, centerB);
+                    helper.assertTrue(beA.getState() == GateState.IDLE, "source should be IDLE after timeout, got " + beA.getState());
+                    helper.assertTrue(beB.getState() == GateState.IDLE, "peer should be IDLE after timeout, got " + beB.getState());
+                    helper.assertTrue(dialer.getLastStatus() == DialerStatus.TIMEOUT,
+                            "dialer status must be TIMEOUT after natural expiry, got " + dialer.getLastStatus());
+                    helper.assertTrue(manager(helper).lookup(addressA)
+                                    .map(r -> manager(helper).data().findConnectionForGate(r.id()).isEmpty())
+                                    .orElse(true),
+                            "connection record must be gone after timeout");
+                    cleanup(helper, centerA, addressA);
+                    cleanup(helper, centerB, addressB);
+                })
+                .thenSucceed();
+    }
+
+    /** SPEC §7/§12: Extend +60s advances BE expiry and connection record consistently. */
+    @GameTest(template = "empty", timeoutTicks = 600)
+    public static void extend_adds_time(GameTestHelper helper) {
+        BlockPos centerA = new BlockPos(0, 160, 2);
+        BlockPos centerB = new BlockPos(0, 172, 2);
+        BlockPos dialerPos = new BlockPos(0, 165, 3);
+
+        helper.startSequence()
+                .thenIdle(100) // earlier tests owning bands 160/172 are done and cleaned up
+                .thenExecute(() -> {
+                    placeRing(helper, centerA, Direction.NORTH);
+                    placeRing(helper, centerB, Direction.NORTH);
+                    helper.setBlock(dialerPos, ModDialer.DHD_BLOCK);
+                })
+                .thenIdle(6)
+                .thenExecute(() -> {
+                    DoomDialerBlockEntity dialer = helper.getBlockEntity(dialerPos);
+                    String addressB = expectedAddress(helper, centerB);
+                    helper.assertTrue(dialer.isLinked(), "dialer should link to gate A");
+                    DialingSequence sequence = new DialingSequence(dialer);
+                    int[] runes = RuneAddress.parse(addressB).runes();
+                    for (int i = 0; i < RuneAddress.RUNE_COUNT; i++) {
+                        sequence.onRunePressed(runes[i]);
+                    }
+                    helper.assertTrue(sequence.onDial() == DialerStatus.DIALING, "dial should begin");
+                })
+                .thenIdle(GateState.KAWOOSH_TICKS + 8)
+                .thenExecute(() -> {
+                    DoomDialerBlockEntity dialer = helper.getBlockEntity(dialerPos);
+                    GateBlockEntity beA = masterBE(helper, centerA);
+                    GateBlockEntity beB = masterBE(helper, centerB);
+                    String addressA = expectedAddress(helper, centerA);
+                    helper.assertTrue(beA.isOpen() && beB.isOpen(), "both gates should be OPEN before extend");
+                    long beforeA = beA.getOpenUntilGameTime();
+                    long beforeB = beB.getOpenUntilGameTime();
+                    helper.assertTrue(beforeA == beforeB && beforeA > helper.getLevel().getGameTime(),
+                            "both ends should share a future expiry before extend");
+                    ConnectionManager manager = manager(helper);
+                    var record = manager.lookup(addressA);
+                    helper.assertTrue(record.isPresent(), "gate A record should exist");
+                    var connBefore = manager.data().findConnectionForGate(record.get().id());
+                    helper.assertTrue(connBefore.isPresent(), "connection record should exist before extend");
+                    helper.assertTrue(connBefore.get().expiresAtGameTime() == beforeA,
+                            "connection record expiry should mirror BE openUntil");
+
+                    helper.assertTrue(new DialingSequence(dialer).onExtend(),
+                            "onExtend should succeed while OPEN");
+                    long afterA = beA.getOpenUntilGameTime();
+                    long afterB = beB.getOpenUntilGameTime();
+                    helper.assertTrue(afterA == beforeA + DialingSequence.EXTEND_TICKS,
+                            "source BE openUntil should advance by +1200 ticks, delta=" + (afterA - beforeA));
+                    helper.assertTrue(afterB == afterA,
+                            "peer BE openUntil should mirror the extended expiry");
+                    var connAfter = manager.data().findConnectionForGate(record.get().id());
+                    helper.assertTrue(connAfter.isPresent() && connAfter.get().expiresAtGameTime() == afterA,
+                            "connection record expiresAt must match extended BE expiry");
+
+                    cleanup(helper, centerA, addressA);
+                    cleanup(helper, centerB, expectedAddress(helper, centerB));
+                })
+                .thenSucceed();
+    }
+
+    private static void forceOpenUntil(GateBlockEntity be, long gameTime) {
+        try {
+            Field field = GateBlockEntity.class.getDeclaredField("openUntilGameTime");
+            field.setAccessible(true);
+            field.setLong(be, gameTime);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("failed to force GateBlockEntity openUntilGameTime for test", e);
+        }
     }
 
     // ------------------------------------------------------------------

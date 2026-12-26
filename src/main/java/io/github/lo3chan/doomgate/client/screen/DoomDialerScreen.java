@@ -50,7 +50,10 @@ public class DoomDialerScreen extends Screen implements MenuAccess<DoomDialerMen
     private static final int STRIP_SLOT = 18;
     private static final int STRIP_GAP = 2;
     private static final int CTRL_W = 124;
-    private static final int CTRL_H = 20;
+    private static final int CTRL_H = 17;
+    private static final int CTRL_STEP = 20;
+    private static final int KNOWN_ROWS = 10;
+    private static final int KNOWN_ROW_H = 10;
 
     private final DoomDialerMenu menu;
     private final List<Button> runeButtons = new ArrayList<>();
@@ -58,6 +61,10 @@ public class DoomDialerScreen extends Screen implements MenuAccess<DoomDialerMen
     private Button dialButton;
     private Button clearButton;
     private Button closeButton;
+    private Button knownButton;
+    private Button extendButton;
+    private boolean showKnown;
+    private int knownScroll;
 
     /** MenuScreens.ScreenConstructor signature used by RegisterMenuScreensEvent. */
     public DoomDialerScreen(DoomDialerMenu menu, net.minecraft.world.entity.player.Inventory inventory,
@@ -142,21 +149,38 @@ public class DoomDialerScreen extends Screen implements MenuAccess<DoomDialerMen
 
         dialButton = Button.builder(Component.translatable("gui.doomgate.dialer.button.dial"), b ->
                         PacketDistributor.sendToServer(new DialerPackets.DialPayload(menu.getDialerPos())))
-                .bounds(cx, cy + 26, CTRL_W, CTRL_H)
+                .bounds(cx, cy + CTRL_STEP, CTRL_W, CTRL_H)
                 .build();
         addRenderableWidget(dialButton);
 
         clearButton = Button.builder(Component.translatable("gui.doomgate.dialer.button.clear"), b ->
                         PacketDistributor.sendToServer(new DialerPackets.ClearRunesPayload(menu.getDialerPos())))
-                .bounds(cx, cy + 52, CTRL_W, CTRL_H)
+                .bounds(cx, cy + 2 * CTRL_STEP, CTRL_W, CTRL_H)
                 .build();
         addRenderableWidget(clearButton);
 
         closeButton = Button.builder(Component.translatable("gui.doomgate.dialer.button.close"), b ->
                         PacketDistributor.sendToServer(new DialerPackets.ClosePayload(menu.getDialerPos())))
-                .bounds(cx, cy + 78, CTRL_W, CTRL_H)
+                .bounds(cx, cy + 3 * CTRL_STEP, CTRL_W, CTRL_H)
                 .build();
         addRenderableWidget(closeButton);
+
+        knownButton = Button.builder(Component.translatable("gui.doomgate.dialer.button.known"), b -> {
+                    showKnown = !showKnown;
+                    if (showKnown) {
+                        knownScroll = 0;
+                        PacketDistributor.sendToServer(new DialerPackets.KnownListPayload(menu.getDialerPos()));
+                    }
+                })
+                .bounds(cx, cy + 4 * CTRL_STEP, CTRL_W, CTRL_H)
+                .build();
+        addRenderableWidget(knownButton);
+
+        extendButton = Button.builder(Component.translatable("gui.doomgate.dialer.button.extend"), b ->
+                        PacketDistributor.sendToServer(new DialerPackets.ExtendPayload(menu.getDialerPos())))
+                .bounds(cx, cy + 5 * CTRL_STEP, CTRL_W, CTRL_H)
+                .build();
+        addRenderableWidget(extendButton);
     }
 
     private void sendRune(int rune) {
@@ -186,6 +210,99 @@ public class DoomDialerScreen extends Screen implements MenuAccess<DoomDialerMen
         if (localButton != null) {
             localButton.active = be != null;
         }
+        if (knownButton != null) {
+            knownButton.active = be != null;
+        }
+        if (extendButton != null) {
+            // Client-side hint only; server revalidates OPEN + linked gate reach/menu.
+            extendButton.active = be != null && be.getLastStatus() == DialerStatus.OPEN;
+        }
+    }
+
+    private int knownBoxLeft() {
+        return gridLeft() - 2;
+    }
+
+    private int knownBoxTop() {
+        return gridTop() - 2;
+    }
+
+    private int knownBoxWidth() {
+        return GRID_COLS * RUNE_BTN + (GRID_COLS - 1) * RUNE_GAP + 4;
+    }
+
+    private int knownBoxHeight() {
+        return GRID_ROWS * RUNE_BTN + (GRID_ROWS - 1) * RUNE_GAP + 4;
+    }
+
+    private boolean insideKnownBox(double mouseX, double mouseY) {
+        int x = knownBoxLeft();
+        int y = knownBoxTop();
+        return mouseX >= x && mouseX <= x + knownBoxWidth()
+                && mouseY >= y && mouseY <= y + knownBoxHeight();
+    }
+
+    @Nullable
+    private String knownEntryAt(double mouseX, double mouseY) {
+        DoomDialerBlockEntity be = dialer();
+        if (be == null || !insideKnownBox(mouseX, mouseY)) {
+            return null;
+        }
+        List<String> list = be.getKnownList();
+        int row = (int) ((mouseY - (knownBoxTop() + 15)) / KNOWN_ROW_H);
+        if (row < 0 || row >= KNOWN_ROWS) {
+            return null;
+        }
+        int index = knownScroll + row;
+        return index >= 0 && index < list.size() ? list.get(index) : null;
+    }
+
+    private void fillFromKnown(String address) {
+        String[] parts = address.split("-");
+        if (parts.length != 7) {
+            return;
+        }
+        int[] runes = new int[6];
+        try {
+            for (int i = 0; i < 6; i++) {
+                runes[i] = Integer.parseInt(parts[i]);
+            }
+        } catch (NumberFormatException ignored) {
+            return;
+        }
+        // Clear then press the six runes via existing RunePress packets (server validates).
+        PacketDistributor.sendToServer(new DialerPackets.ClearRunesPayload(menu.getDialerPos()));
+        for (int rune : runes) {
+            sendRune(rune);
+        }
+        showKnown = false;
+    }
+
+    @Override
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (showKnown && button == 0) {
+            String entry = knownEntryAt(mouseX, mouseY);
+            if (entry != null) {
+                fillFromKnown(entry);
+                return true;
+            }
+            if (insideKnownBox(mouseX, mouseY)) {
+                return true; // swallow clicks over the overlay instead of hidden keypad buttons
+            }
+        }
+        return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (showKnown && insideKnownBox(mouseX, mouseY)) {
+            DoomDialerBlockEntity be = dialer();
+            int size = be == null ? 0 : be.getKnownList().size();
+            int maxScroll = Math.max(0, size - KNOWN_ROWS);
+            knownScroll = Math.max(0, Math.min(maxScroll, knownScroll - (int) Math.signum(scrollY)));
+            return true;
+        }
+        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
     }
 
     @Override
@@ -223,7 +340,45 @@ public class DoomDialerScreen extends Screen implements MenuAccess<DoomDialerMen
 
         drawRuneStrip(guiGraphics, be);
         drawRuneButtonHighlights(guiGraphics, be);
+        if (showKnown && be != null) {
+            drawKnownList(guiGraphics, be);
+        }
         drawStatus(guiGraphics, be, left, top);
+    }
+
+    private void drawKnownList(GuiGraphics guiGraphics, DoomDialerBlockEntity be) {
+        int x = knownBoxLeft();
+        int y = knownBoxTop();
+        int w = knownBoxWidth();
+        int h = knownBoxHeight();
+        guiGraphics.fill(x, y, x + w, y + h, COL_PANEL);
+        guiGraphics.renderOutline(x, y, w, h, COL_GUNMETAL);
+        guiGraphics.renderOutline(x + 1, y + 1, w - 2, h - 2, COL_TRIM);
+        Component header = Component.translatable("gui.doomgate.dialer.button.known");
+        guiGraphics.drawCenteredString(this.font, header, x + w / 2, y + 4, COL_HOT_CORE);
+
+        List<String> list = be.getKnownList();
+        int maxScroll = Math.max(0, list.size() - KNOWN_ROWS);
+        if (knownScroll > maxScroll) {
+            knownScroll = maxScroll;
+        }
+        if (list.isEmpty()) {
+            guiGraphics.drawCenteredString(this.font, Component.literal("-"), x + w / 2, y + 18, COL_MUTED);
+            return;
+        }
+        for (int row = 0; row < KNOWN_ROWS; row++) {
+            int index = knownScroll + row;
+            if (index >= list.size()) {
+                break;
+            }
+            int rowY = y + 15 + row * KNOWN_ROW_H;
+            String address = list.get(index);
+            boolean isTarget = address.equals(be.getTargetAddress());
+            if (isTarget) {
+                guiGraphics.fill(x + 2, rowY - 1, x + w - 2, rowY + 9, 0x552FD47A);
+            }
+            guiGraphics.drawString(this.font, address, x + 6, rowY, isTarget ? COL_HOT_CORE : COL_TEXT, false);
+        }
     }
 
     private void drawRuneStrip(GuiGraphics guiGraphics, @Nullable DoomDialerBlockEntity be) {

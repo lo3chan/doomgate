@@ -1,12 +1,18 @@
 package io.github.lo3chan.doomgate.block;
 
+import com.mojang.logging.LogUtils;
 import com.mojang.serialization.MapCodec;
+import io.github.lo3chan.doomgate.DoomgateConfig;
 import io.github.lo3chan.doomgate.blockentity.DoomDialerBlockEntity;
+import io.github.lo3chan.doomgate.blockentity.GateBlockEntity;
 import io.github.lo3chan.doomgate.init.ModDialer;
+import io.github.lo3chan.doomgate.multiblock.GateDetector;
+import io.github.lo3chan.doomgate.stargate.GateState;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.RandomSource;
@@ -27,6 +33,8 @@ import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DirectionProperty;
 import net.minecraft.world.phys.BlockHitResult;
+import net.neoforged.neoforge.common.ModConfigSpec;
+import org.slf4j.Logger;
 
 /**
  * Doom Dialer ({@code doomgate:dhd_block}, SPEC §5.4/§12, THEME.md §1).
@@ -42,6 +50,8 @@ import net.minecraft.world.phys.BlockHitResult;
  * translated via lang keys.
  */
 public class DoomDialerBlock extends HorizontalDirectionalBlock implements EntityBlock {
+
+    private static final Logger LOGGER = LogUtils.getLogger();
 
     public static final MapCodec<DoomDialerBlock> CODEC = simpleCodec(DoomDialerBlock::new);
     public static final DirectionProperty FACING = BlockStateProperties.HORIZONTAL_FACING;
@@ -96,9 +106,54 @@ public class DoomDialerBlock extends HorizontalDirectionalBlock implements Entit
 
     @Override
     protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean movedByPiston) {
+        if (level instanceof ServerLevel serverLevel && !movedByPiston && !state.is(newState.getBlock())) {
+            // SPEC §7 teardown + §12 "breaking DHD closes its bound gate": snapshot the link and
+            // close the bound gate BE (closeGate notifies the peer end through existing BE logic).
+            // Must run BEFORE super.onRemove: BlockBehaviour.onRemove removes the block entity
+            // from the chunk, after which the link snapshot is no longer readable.
+            // If the bound gate is IDLE/CLOSING the close is a no-op (no phantom close); explosions
+            // and gate-break cascades re-entering here are safe because closeGate is idempotent.
+            try {
+                if (serverLevel.getBlockEntity(pos) instanceof DoomDialerBlockEntity dialer
+                        && dialer.isLinked()) {
+                    BlockPos center = dialer.getLinkedCenter();
+                    ResourceKey<Level> dimension = dialer.getLinkedDimension();
+                    ServerLevel targetLevel = dimension == null || serverLevel.getServer() == null
+                            ? null : serverLevel.getServer().getLevel(dimension);
+                    if (center != null && targetLevel != null) {
+                        BlockPos master = GateDetector.masterPos(center);
+                        if (targetLevel.isLoaded(master)
+                                && targetLevel.getBlockEntity(master) instanceof GateBlockEntity gate
+                                && gate.isFormed()) {
+                            GateState gateState = gate.getState();
+                            if (gateState == GateState.OPEN || gateState == GateState.GATEWARM
+                                    || gateState == GateState.DIALING) {
+                                boolean closed = gate.closeGate("dialer broken");
+                                if (queryBoolean(DoomgateConfig.DEBUG_LOGGING, false)) {
+                                    LOGGER.debug("Dialer broken at {}: bound gate at {} {} close={}",
+                                            pos, dimension.location(), master, closed);
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (RuntimeException e) {
+                // Dimension/level unloading or detached BE: skip teardown silently (§7 teardown safety).
+                if (queryBoolean(DoomgateConfig.DEBUG_LOGGING, false)) {
+                    LOGGER.debug("Dialer break teardown skipped at {}: {}", pos, e.toString());
+                }
+            }
+        }
         super.onRemove(state, level, pos, newState, movedByPiston);
-        // Breaking the dialer removes its BE, which unlinks it naturally (§5.4); no gate
-        // state is modified by losing a dialer.
+    }
+
+    private static boolean queryBoolean(ModConfigSpec.BooleanValue value, boolean defaultValue) {
+        try {
+            Boolean current = value.get();
+            return current != null ? current : defaultValue;
+        } catch (RuntimeException ignored) {
+            return defaultValue;
+        }
     }
 
     @Override

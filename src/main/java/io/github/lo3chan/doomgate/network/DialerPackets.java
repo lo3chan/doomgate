@@ -20,15 +20,16 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 /**
  * Server-bound Doom Dialer payloads (SPEC §12): RunePress(int), Dial, Close, ReadLocal,
- * ClearRunes. All handlers run on the server thread (NeoForge main-thread wrapper +
- * enqueueWork), validate the sender is the player with that dialer's menu open and in
- * reach, and reject out-of-range rune indices. Every change syncs through the dialer BE's
- * block-entity update tag, so the client screen renders from BE data (no menu data slots).
+ * ClearRunes, KnownList, Extend. All handlers run on the server thread (NeoForge
+ * main-thread wrapper + enqueueWork), validate the sender is the player with that dialer's
+ * menu open and in reach, and reject out-of-range rune indices. Every change syncs through
+ * the dialer BE's block-entity update tag, so the client screen renders from BE data (no
+ * menu data slots).
  */
 @EventBusSubscriber(modid = DoomgateMod.MODID, bus = EventBusSubscriber.Bus.MOD)
 public final class DialerPackets {
 
-    private static final String NETWORK_VERSION = "1";
+    private static final String NETWORK_VERSION = "2";
     /** Maximum interaction distance (blocks squared: 8 blocks) for packet validation. */
     private static final double MAX_REACH_SQR = 64.0;
 
@@ -49,6 +50,10 @@ public final class DialerPackets {
             new CustomPacketPayload.Type<>(id("dialer_read_local"));
     public static final CustomPacketPayload.Type<ClearRunesPayload> CLEAR_RUNES_TYPE =
             new CustomPacketPayload.Type<>(id("dialer_clear_runes"));
+    public static final CustomPacketPayload.Type<KnownListPayload> KNOWN_LIST_TYPE =
+            new CustomPacketPayload.Type<>(id("dialer_known_list"));
+    public static final CustomPacketPayload.Type<ExtendPayload> EXTEND_TYPE =
+            new CustomPacketPayload.Type<>(id("dialer_extend"));
 
     private static ResourceLocation id(String path) {
         return ResourceLocation.fromNamespaceAndPath(DoomgateMod.MODID, path);
@@ -123,6 +128,30 @@ public final class DialerPackets {
         }
     }
 
+    public record KnownListPayload(BlockPos pos) implements CustomPacketPayload {
+        public static final StreamCodec<FriendlyByteBuf, KnownListPayload> STREAM_CODEC =
+                CustomPacketPayload.codec(
+                        (payload, buf) -> buf.writeBlockPos(payload.pos()),
+                        buf -> new KnownListPayload(buf.readBlockPos()));
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return KNOWN_LIST_TYPE;
+        }
+    }
+
+    public record ExtendPayload(BlockPos pos) implements CustomPacketPayload {
+        public static final StreamCodec<FriendlyByteBuf, ExtendPayload> STREAM_CODEC =
+                CustomPacketPayload.codec(
+                        (payload, buf) -> buf.writeBlockPos(payload.pos()),
+                        buf -> new ExtendPayload(buf.readBlockPos()));
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return EXTEND_TYPE;
+        }
+    }
+
     // ------------------------------------------------------------------
     // Registration (mod bus)
     // ------------------------------------------------------------------
@@ -135,6 +164,8 @@ public final class DialerPackets {
         registrar.playToServer(CLOSE_TYPE, ClosePayload.STREAM_CODEC, DialerPackets::handleClose);
         registrar.playToServer(READ_LOCAL_TYPE, ReadLocalPayload.STREAM_CODEC, DialerPackets::handleReadLocal);
         registrar.playToServer(CLEAR_RUNES_TYPE, ClearRunesPayload.STREAM_CODEC, DialerPackets::handleClearRunes);
+        registrar.playToServer(KNOWN_LIST_TYPE, KnownListPayload.STREAM_CODEC, DialerPackets::handleKnownList);
+        registrar.playToServer(EXTEND_TYPE, ExtendPayload.STREAM_CODEC, DialerPackets::handleExtend);
     }
 
     // ------------------------------------------------------------------
@@ -187,6 +218,24 @@ public final class DialerPackets {
             DoomDialerBlockEntity dialer = resolveOpenDialer(context, payload.pos());
             if (dialer != null) {
                 new DialingSequence(dialer).onClear();
+            }
+        });
+    }
+
+    private static void handleKnownList(KnownListPayload payload, IPayloadContext context) {
+        context.enqueueWork(() -> {
+            DoomDialerBlockEntity dialer = resolveOpenDialer(context, payload.pos());
+            if (dialer != null) {
+                new DialingSequence(dialer).readKnown();
+            }
+        });
+    }
+
+    private static void handleExtend(ExtendPayload payload, IPayloadContext context) {
+        context.enqueueWork(() -> {
+            DoomDialerBlockEntity dialer = resolveOpenDialer(context, payload.pos());
+            if (dialer != null) {
+                new DialingSequence(dialer).onExtend();
             }
         });
     }

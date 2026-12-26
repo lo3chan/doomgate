@@ -471,6 +471,56 @@ public class GateBlockEntity extends BlockEntity {
     }
 
     /**
+     * Extends the OPEN connection by {@code ticks} (SPEC §7/§12 Extend +60s), capped so the
+     * total connection lifetime from {@code openedAtGameTime} never exceeds 600s. Updates this
+     * BE's {@code openUntilGameTime}, the persisted {@code ConnectionRecord.expiresAtGameTime}
+     * (remove/re-add through the existing public SavedData API), and the loaded peer BE expiry
+     * so both ends stay consistent. Returns false unless formed, OPEN, and actually extended.
+     */
+    public boolean extendOpenTime(long ticks) {
+        if (!(this.level instanceof ServerLevel level) || !this.formed || this.state != GateState.OPEN
+                || ticks <= 0 || this.openUntilGameTime <= 0) {
+            return false;
+        }
+        long now = level.getGameTime();
+        ConnectionManager manager = manager(level);
+        Optional<ConnectionRecord> existingRecord = manager != null && this.connectionId != null
+                ? manager.data().findConnection(this.connectionId) : Optional.empty();
+        long maxLifetimeTicks = 600L * 20L;
+        long cap = existingRecord.isPresent()
+                ? existingRecord.get().openedAtGameTime() + maxLifetimeTicks
+                : now + maxLifetimeTicks;
+        long extended = Math.min(this.openUntilGameTime + ticks, cap);
+        if (extended <= this.openUntilGameTime) {
+            return false;
+        }
+        if (existingRecord.isPresent()) {
+            ConnectionRecord old = existingRecord.get();
+            ConnectionRecord updated = new ConnectionRecord(old.connId(), old.srcGateId(), old.dstGateId(),
+                    old.bridgeMode(), old.openedAtGameTime(), extended);
+            manager.data().removeConnection(old.connId());
+            if (!manager.data().addConnection(updated)) {
+                manager.data().addConnection(old); // preserve the active record on unexpected failure
+                return false;
+            }
+        }
+        this.openUntilGameTime = extended;
+        syncToClients();
+        if (manager != null && this.dialedAddress != null) {
+            GateRecord peerRecord = manager.lookup(this.dialedAddress).orElse(null);
+            GateBlockEntity peer = findMasterBE(level, peerRecord);
+            if (peer != null && peer != this
+                    && (peer.state == GateState.OPEN || peer.state == GateState.GATEWARM)) {
+                peer.openUntilGameTime = extended;
+                peer.syncToClients();
+            }
+        }
+        debugLog("gate extended at {} to {} (+{} ticks, cap 600s lifetime)",
+                this.ownAddress, extended, ticks);
+        return true;
+    }
+
+    /**
      * GATEWARM -&gt; OPEN transition (§7 combined with {@link GateState#KAWOOSH_TICKS}), called by
      * the ticker when the kawoosh timer expires on this end. Idempotent: the initiator re-adds
      * its connection record only if it is missing (healing), and both ends auto-record the peer

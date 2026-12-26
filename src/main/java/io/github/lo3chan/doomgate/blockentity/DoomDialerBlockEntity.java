@@ -11,12 +11,16 @@ import io.github.lo3chan.doomgate.network.DoomgateSavedData.GateRecord;
 import io.github.lo3chan.doomgate.stargate.ConnectionManager;
 import io.github.lo3chan.doomgate.stargate.GateAddressing;
 import io.github.lo3chan.doomgate.stargate.GateState;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
@@ -79,6 +83,8 @@ public class DoomDialerBlockEntity extends BlockEntity implements MenuProvider {
     public static final int USE_LINK_MAX_DISTANCE = 6;
     /** SPEC §6.4/§1.1: proximity auto-learn radius. */
     public static final int PROXIMITY_LEARN_DISTANCE = 8;
+    /** Maximum number of known-threshold addresses synced to the screen (§12). */
+    public static final int MAX_KNOWN_LIST = 20;
 
     // ---- persistent link snapshot ----
     @Nullable private BlockPos linkedCenter;
@@ -94,6 +100,16 @@ public class DoomDialerBlockEntity extends BlockEntity implements MenuProvider {
     private int statusNumber;
     @Nullable private String statusDetail;
     @Nullable private String targetAddress;
+    /** Server-truncated snapshot of the known-thresholds directory for the screen (§12). */
+    private final List<String> knownList = new ArrayList<>();
+
+    // ---- runtime timeout tracking (server-only, never persisted) ----
+    /** True when the player closed the current connection through this Dialer. */
+    private boolean closedByUser;
+    /** True once this Dialer observed its bound gate OPEN in the current connection. */
+    private boolean sawOpenThisSession;
+    /** Gate expiry observed while OPEN, used to distinguish timeout from early manual close. */
+    private long observedOpenUntilGameTime;
 
     // ---- runtime linking bookkeeping ----
     private int autoLinkTicks;
@@ -194,6 +210,11 @@ public class DoomDialerBlockEntity extends BlockEntity implements MenuProvider {
         return targetAddress;
     }
 
+    /** Unmodifiable up-to-{@link #MAX_KNOWN_LIST} known-thresholds snapshot for the screen. */
+    public List<String> getKnownList() {
+        return List.copyOf(knownList);
+    }
+
     // ------------------------------------------------------------------
     // Server-side session setters (called by DialingSequence)
     // ------------------------------------------------------------------
@@ -226,6 +247,31 @@ public class DoomDialerBlockEntity extends BlockEntity implements MenuProvider {
     public void setTargetAddress(@Nullable String targetAddress) {
         this.targetAddress = targetAddress;
         syncToClients();
+    }
+
+    /** Replaces the synced known-thresholds list, truncated to {@link #MAX_KNOWN_LIST}. */
+    public void setKnownList(List<String> addresses) {
+        knownList.clear();
+        int limit = Math.min(addresses.size(), MAX_KNOWN_LIST);
+        for (int i = 0; i < limit; i++) {
+            String address = addresses.get(i);
+            if (address != null && !address.isBlank()) {
+                knownList.add(address);
+            }
+        }
+        syncToClients();
+    }
+
+    /** Called on a successful dial to reset timeout-vs-close tracking for the new connection. */
+    public void resetOpenTrackingForNewDial() {
+        closedByUser = false;
+        sawOpenThisSession = false;
+        observedOpenUntilGameTime = 0L;
+    }
+
+    /** Called when this Dialer's Close packet succeeds, so the transition to IDLE is not TIMEOUT. */
+    public void markClosedByUser() {
+        closedByUser = true;
     }
 
     // ------------------------------------------------------------------
@@ -298,6 +344,9 @@ public class DoomDialerBlockEntity extends BlockEntity implements MenuProvider {
         lastStatus = DialerStatus.UNLINKED;
         statusNumber = 0;
         statusDetail = null;
+        closedByUser = false;
+        sawOpenThisSession = false;
+        observedOpenUntilGameTime = 0L;
         syncToClients();
     }
 
@@ -531,18 +580,37 @@ public class DoomDialerBlockEntity extends BlockEntity implements MenuProvider {
             statusNumber = 0;
             statusDetail = null;
             syncToClients();
-        } else if (state == GateState.OPEN && lastStatus != DialerStatus.OPEN) {
-            lastStatus = DialerStatus.OPEN;
-            statusNumber = 0;
-            statusDetail = null;
-            syncToClients();
+        } else if (state == GateState.OPEN) {
+            // Capture the live expiry each OPEN tick; used to tell timeout from early manual close.
+            long openUntil = gate.getOpenUntilGameTime();
+            if (openUntil > 0) {
+                observedOpenUntilGameTime = openUntil;
+                sawOpenThisSession = true;
+            }
+            if (lastStatus != DialerStatus.OPEN) {
+                lastStatus = DialerStatus.OPEN;
+                statusNumber = 0;
+                statusDetail = null;
+                syncToClients();
+            }
         } else if (state == GateState.IDLE
                 && (lastStatus == DialerStatus.DIALING || lastStatus == DialerStatus.GATEWARM
                         || lastStatus == DialerStatus.OPEN)) {
-            lastStatus = DialerStatus.OK;
+            // OPEN -> IDLE is a timeout iff the gate's expiry has passed and the player did not
+            // close it via this Dialer (Close packet marks closedByUser and sets OK immediately).
+            // A remote/redstone early close has gameTime < observedOpenUntilGameTime -> OK.
+            boolean timedOut = lastStatus == DialerStatus.OPEN
+                    && sawOpenThisSession
+                    && !closedByUser
+                    && observedOpenUntilGameTime > 0L
+                    && level.getGameTime() >= observedOpenUntilGameTime;
+            lastStatus = timedOut ? DialerStatus.TIMEOUT : DialerStatus.OK;
             statusNumber = 0;
             statusDetail = null;
             targetAddress = null;
+            closedByUser = false;
+            sawOpenThisSession = false;
+            observedOpenUntilGameTime = 0L;
             syncToClients();
         }
     }
@@ -631,6 +699,20 @@ public class DoomDialerBlockEntity extends BlockEntity implements MenuProvider {
                 ? tag.getString("StatusDetail") : null;
         this.targetAddress = tag.contains("TargetAddress", Tag.TAG_STRING)
                 && !tag.getString("TargetAddress").isBlank() ? tag.getString("TargetAddress") : null;
+        this.knownList.clear();
+        if (tag.contains("KnownList", Tag.TAG_LIST)) {
+            ListTag list = tag.getList("KnownList", Tag.TAG_STRING);
+            int limit = Math.min(list.size(), MAX_KNOWN_LIST);
+            for (int i = 0; i < limit; i++) {
+                String address = list.getString(i);
+                if (!address.isBlank()) {
+                    this.knownList.add(address);
+                }
+            }
+        }
+        this.closedByUser = false;
+        this.sawOpenThisSession = false;
+        this.observedOpenUntilGameTime = 0L;
     }
 
     private void writeRuntimeTag(CompoundTag tag) {
@@ -648,6 +730,11 @@ public class DoomDialerBlockEntity extends BlockEntity implements MenuProvider {
         if (targetAddress != null) {
             tag.putString("TargetAddress", targetAddress);
         }
+        ListTag knownTag = new ListTag();
+        for (String address : knownList) {
+            knownTag.add(StringTag.valueOf(address));
+        }
+        tag.put("KnownList", knownTag);
     }
 
     private void syncToClients() {

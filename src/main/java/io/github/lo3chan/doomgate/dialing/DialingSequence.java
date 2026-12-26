@@ -9,6 +9,8 @@ import io.github.lo3chan.doomgate.multiblock.GateDetector;
 import io.github.lo3chan.doomgate.network.DoomgateSavedData.GateRecord;
 import io.github.lo3chan.doomgate.stargate.ConnectionManager;
 import io.github.lo3chan.doomgate.stargate.GateState;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
@@ -52,6 +54,9 @@ import net.neoforged.neoforge.common.ModConfigSpec;
  * does NOT call it.
  */
 public final class DialingSequence {
+
+    /** SPEC §7/§12: Extend +60s button adds 1200 ticks (capped by GateBlockEntity at 600s lifetime). */
+    public static final long EXTEND_TICKS = 60L * 20L;
 
     private final DoomDialerBlockEntity dialer;
 
@@ -204,6 +209,7 @@ public final class DialingSequence {
 
         // §6.4 learning: successful dial auto-records the peer address (also at OPEN).
         manager.learnAddress(validated);
+        dialer.resetOpenTrackingForNewDial();
         dialer.clearRunes();
         dialer.setTargetAddress(validated);
         dialer.setDialerStatus(DialerStatus.DIALING, 0, validated);
@@ -225,10 +231,43 @@ public final class DialingSequence {
         }
         boolean closed = gate.closeGate("dialer");
         if (closed) {
+            dialer.markClosedByUser();
             dialer.setTargetAddress(null);
             dialer.setDialerStatus(DialerStatus.OK, 0, null);
         }
         return closed;
+    }
+
+    /**
+     * Extend +60s button (§7/§12): extends the bound gate's OPEN lifetime by 60s (subject to
+     * the 600s cap enforced by {@link GateBlockEntity#extendOpenTime(long)}), updating both
+     * the BE expiry and the persisted connection record. Server revalidates the OPEN state.
+     */
+    public boolean onExtend() {
+        if (!(dialer.getLevel() instanceof ServerLevel level)) {
+            return false;
+        }
+        GateBlockEntity gate = dialer.resolveLinkedGate(level);
+        if (gate == null) {
+            return false;
+        }
+        return gate.extendOpenTime(EXTEND_TICKS);
+    }
+
+    /**
+     * Known Thresholds directory request (§12): reads the server-known addresses, truncates
+     * to {@link DoomDialerBlockEntity#MAX_KNOWN_LIST}, and syncs them to the screen via the
+     * dialer BE update tag.
+     */
+    public List<String> readKnown() {
+        if (!(dialer.getLevel() instanceof ServerLevel level) || level.getServer() == null) {
+            return List.of();
+        }
+        List<String> known = new ArrayList<>(new ConnectionManager(level.getServer()).knownAddresses());
+        List<String> capped = known.size() > DoomDialerBlockEntity.MAX_KNOWN_LIST
+                ? known.subList(0, DoomDialerBlockEntity.MAX_KNOWN_LIST) : known;
+        dialer.setKnownList(capped);
+        return List.copyOf(capped);
     }
 
     /**
