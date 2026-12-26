@@ -1,3 +1,41 @@
+# Review: `SJ-FINAL-REPORT.md` corrections (`d479eb9`)
+
+Reviewer: Hy (`hy4.1-flash`), port-0 cross-family verification of Flash's
+`d479eb9` against prescriptions in `SJ-FINAL-REPORT-REVIEW.md` (`d5b279f`),
+`git show d479eb9`, current `SJ-FINAL-REPORT.md` (incl. later `38308c1` sha fill),
+`SJ-SHA-REVIEW.md`, and read-only `doomgate-sj` git trees (`bd656b8`, `d68b363`).
+REVIEW ONLY — `SJ-FINAL-REPORT.md` untouched by this review.
+
+**Verdict: PASS WITH NIT — 7/8 prescriptions landed cleanly; row 12's `loot_table/blocks/` edit removed the typo but created a false "absent" claim.**
+
+| # | Prescription | Evidence / new text | Result |
+|---|---|---|---|
+| 1 | Crit18 `PASS (partial)` + boot3 subset scope; row 15 consistency | §6 L137: "`18 PASS (partial: boot3 transcript proves version/settings/address×3/extragalactic/getAllStargates/debugInfo only; dial/disconnect/forceStellarUpdate not exercised — those sub-items USER-MANUAL)`"; row 15 (L99) remains "`DONE via RCON boot3: version 23; settings get …; address …; extragalactic …; getAllStargates responded (none registered); debugInfo …; gene syntax code-verified, not exercised`" — row 15's Expected cell never asks dial/disconnect, so `DONE` is consistent; criteria 12/13/17 stay in `USER-MANUAL: 11-17, 25, 26-client` | PASS (nit: row 15 doesn't itself repeat the dial/disconnect deferral, only §6 does) |
+| 2 | Recipe counts 455 D / 57 M data JSONs (113 kept; 72+41 split) + Java classes separate | Row 7 (L90) & Appendix #1 (L205): "**data recipe JSONs 455 D / 57 M** (568 parent → **113 kept**: 57 modified + 56 untouched; 72 gate + 41 unrelated split); Java recipe classes counted separately (`LiquidizingRecipe.java` D, `CrystallizingRecipe.java` M; EMI/JEI liquidizing category classes D)"; 58 = 57 JSON + `CrystallizingRecipe.java`. Verified `git diff bd656b8^ bd656b8 -- .../recipe/` = 455 D / 57 M, 113 kept (57 M + 56 untouched); `LiquidizingRecipe.java`, `LiquidizingEmiRecipe.java`, `jei/LiquidizingRecipeCategory.java` D and `CrystallizingRecipe.java` M in same diff | PASS — counts exact vs `doomgate-sj` tree |
+| 3 | Orphan counts restated reproducibly; "896" gone | §4 end (L101): "**892 tree-wide** (`naquadah`/`trinium` filenames across tracked tree; headline), **884** in `assets/` excluding `naquadria`, **938** `assets/` including `naquadria`; + **235** `naquadah` mentions in en_us.json"; row 14 (L97) points to §4 end. `git ls-tree -r d68b363` reproduces 892 / 884 / 938 and `grep -c naquadah en_us.json` = 235; `896` = 0 hits in file | PASS |
+| 4 | `loot_table/block/` typo fixed; singular gone in context | `loot_table/block/` = 0 hits, replaced in row 12 (L95) with "`loot 185D/2M (184 block-loot, `loot_table/blocks/` absent)`" | **BOTCHED** — see below |
+| 5 | Appendix #8 garble "SUCCESS/15" rewritten | L221: "`state is DONE: ProtectedBlock import deleted in bd656b8; SJ-FINAL clean build SUCCESS 36s from the committed tree (not either snapshot); post-c395e1b tree validated by boot3 compile + RCON command smoke (version/settings/address×3/extragalacticAddress/getAllStargates/debugInfo subset; dial/disconnect/forceStellarUpdate not exercised), with jar rebuild/hash pending re-record.`" Coherent; `SUCCESS/15` = 0 hits (later `38308c1` updated the trailing clause to the rebuilt jar) | PASS |
+| 6 | Jar sha `PENDING-REBUILD-SHA` at `d479eb9`, later filled by `38308c1` | `git show d479eb9` sets `**PENDING-REBUILD-SHA**` with `0145cd4d…` labeled pre-`c395e1b`; `38308c1` replaces it with `ede41ee6a26350a462246bdc06a4c06e27ef6b6b0886243dfee8b99a55321fe9` (10,237,259 bytes, HEAD `3084a02`); current file 0 `PENDING-REBUILD-SHA`, on-disk jar `sha256sum` matches, `SJ-SHA-REVIEW` PASS | PASS |
+| 7 | Crit24 `matter_projector` `80187df` note present | §6 L137: "24 post-fill nit `matter_projector` brass→andesite fixed in `80187df`"; `80187df` verified in `doomgate-sj` (1 file, `recipe/matter_projector.json`) | PASS |
+| 8 | `d479eb9` file scope | `git show --stat d479eb9`: `docs/SJ-FINAL-REPORT.md` only (11 insertions, 13 deletions); `38308c1` likewise only that file | PASS |
+
+**Botched correction / worst residual:** `docs/SJ-FINAL-REPORT.md:95` (row 12) now says
+"`loot_table/blocks/` absent", but `doomgate-sj@d68b363` has **30 files under
+`src/main/resources/data/doomgate/loot_table/blocks/`** (30 blocks + 9 chests = 39
+remaining loot files); the review only meant singular `loot_table/block/` was absent.
+Fix: "`loot_table/block/` (singular) absent; 30 `loot_table/blocks/*` remain".
+Secondary residual: §6 criterion-6 iris RESULT ids still reflect `d68b363`
+(pre-`9a4736d` material-name renames), and §1 pairs tested HEAD `d68b363` with
+`3084a02` jar sha — both disclosed, not fill errors.
+
+---
+
+## Prior review preserved below
+
+The file previously held the skeleton-corrections review (Hy/`hy4.1-flash`, on
+`d6cbe16`, verdict PASS) and remains in git history at `5c00ac9`. It is preserved
+verbatim after this marker.
+
 # Review: `SJ-FINAL-REPORT.md` skeleton corrections (`d6cbe16`)
 
 Reviewer: Hy (`hy4.1-flash`), port-0 cross-check of Flash's fix against
