@@ -3,36 +3,36 @@ loaderVersion="[4,)"
 license="MIT"
 
 [[mods]]
-modId="vanillagate"
+modId="doomgate"
 version="0.1.0"
-displayName="VanillaGate: Stargate (Vanilla+)"
+displayName="Doomgate"
 authors="lo3chan"
 description='''
-A vanilla+ style mod that lets players build Stargate portals from vanilla materials only. Works standalone; Immersive Portals and Stargate Journey are optional soft dependencies.
+A masked sorcerer-king's vanity project: buildable gates from vanilla materials only, fueled by arcane green fire. Works standalone; Immersive Portals and Stargate Journey are optional soft dependencies.
 '''
 
-[[dependencies.vanillagate]]
+[[dependencies.doomgate]]
 modId="neoforge"
 type="required"
 versionRange="[21.1.248,)"
 ordering="NONE"
 side="BOTH"
 
-[[dependencies.vanillagate]]
+[[dependencies.doomgate]]
 modId="minecraft"
 type="required"
 versionRange="[1.21.1,1.22)"
 ordering="NONE"
 side="BOTH"
 
-[[dependencies.vanillagate]]
+[[dependencies.doomgate]]
 modId="immersive_portals_core"
 type="optional"
 versionRange="[6.0.7,)"
 ordering="AFTER"
 side="BOTH"
 
-[[dependencies.vanillagate]]
+[[dependencies.doomgate]]
 modId="sgjourney"
 type="optional"
 versionRange="[0.6.56,)"

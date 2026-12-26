@@ -1,7 +1,18 @@
-# VanillaGate — SPEC v0 (orchestrator draft, swarm-reviewed)
+# Doomgate — SPEC v0 (orchestrator draft, swarm-reviewed)
 
-Working name: **VanillaGate** · modid `vanillagate` · display "VanillaGate: Stargate (Vanilla+)"
+Name: **Doomgate** · modid `doomgate` · display "Doomgate"
+(note: the local repo directory is still `vanilla-stargate` until integration; only the mod identity changes)
 Minecraft **1.21.1**, **NeoForge 21.1.x**, Java **21**, ModDevGradle 2.x.
+
+## Theme
+Doctor Doom-inspired: a masked sorcerer-king styling and gunmetal + arcane green palette,
+with original flavor text only (no copied slogans or art).
+- name: Doomgate · modid `doomgate`
+- Stargate ring → **Doomgate ring** (gunmetal/iron)
+- chevrons → **rune locksockets** with emerald cores
+- horizon → **green arcane-fire horizon** (not blue)
+- DHD → **Doom Dialer** pedestal
+- glyphs → **runes**
 
 ## Goal (user requirements, verbatim intent)
 - A vanilla+ style addon/mod for Minecraft that lets people **build Stargate portals**.
@@ -79,7 +90,7 @@ false — ring click-dialing allowed in creative/op?), ipBridgeEnabled (default 
 maxOpenGatesPerPlayer?, fallbackTeleportEnabled (when IP present), debugLogging.
 
 ### Commands (small surface, vanilla+)
-`/vanillagate dial <address>`, `/vanillagate close`, `/vanillagate list` (op) — optional
+`/doomgate dial <address>`, `/doomgate close`, `/doomgate list` (op) — optional
 if time; DHD GUI is the primary path. Coordinates are NOT teleported to by command.
 
 ## Non-goals

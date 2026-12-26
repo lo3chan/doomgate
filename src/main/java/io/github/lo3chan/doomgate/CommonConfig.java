@@ -1,9 +1,9 @@
-package io.github.lo3chan.vanillagate;
+package io.github.lo3chan.doomgate;
 
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 /**
- * Common (server-synced where relevant) configuration for VanillaGate.
+ * Common (server-synced where relevant) configuration for Doomgate.
  * Fields mirror SPEC.md "Config" section; bridge/teleport toggles let the
  * optional Immersive Portals / fallback paths be disabled independently.
  */
