@@ -297,3 +297,62 @@ Delete `aeroscapes_sable_usefix-1.0.0.jar` from
 `aeroscapes-server/mods/` (and any synced client `mods/` copy, then restart
 client/server), or revert pack commit `2dc4c32`. No configs, worlds, or other
 mods are touched; Sable 2.0.7 and `sable_interaction_fix` remain unchanged.
+
+## Addendum — USEFIX hardening (USEFIX-HARDEN, 2026-12-27, Muse Ember)
+
+Applies the three reservations from `USEFIX-REVIEW.md` (256b192). Source project
+local commit `8aba19a` (prior `5f80781`); diff scope = mixin `.java` +
+`neoforge.mods.toml` only.
+
+1. **IP cancel respect** (`GameRendererPickFixMixin.sableusefix$onPickReturn`,
+   first statement): `if (ci.isCancelled()) return;` — `pick(F)V` is void, so the
+   handler's existing `CallbackInfo ci` parameter (not `CallbackInfoReturnable`)
+   carries the cancellation flag; IP `MixinGameRenderer_B` `@Inject(HEAD,
+   cancellable=true)` picks are never overridden (RETURN still fires on
+   HEAD-cancelled picks, previously with a stale `mc.hitResult`).
+2. **Fail-safe catch:** the whole re-clip + substitution body is wrapped in
+   `try { … } catch (Throwable t) { … }`; on exception, if system property
+   `aeroscapes_sable_usefix.debugClip` is true the stack trace goes to
+   `System.err`, otherwise it is swallowed silently — the per-frame hook can
+   never crash the client, fails open keeping the original `mc.hitResult`.
+   Existing null/empty guards unchanged.
+3. **Design dependency ranges** (`META-INF/neoforge.mods.toml`, per
+   USEFIX-DESIGN.md lines 400–402 / 465: "`sable [2.0.7,2.1.0) AFTER BOTH`,
+   `minecraft [1.21.1]`, `neoforge [21.1.228,)`"):
+   `sable [2.0.7,2.1.0)`, `neoforge [21.1.228,)`, `minecraft [1.21.1]` (exact).
+   Replaces the looser `[2.0.0,)` / `[21.1.0,)` / `[1.21.1,)`.
+
+- **aero_cam_sync limitation (no code change):** the eye-ray ignores
+  `aero_cam_sync`'s `PickScope` tilt — when camera tilt is active the fix's ray
+  can differ from Sable's tilted ray; vanilla pick semantics are retained and
+  the divergence is a known limitation, not fixed here.
+
+New jar: `aeroscapes_sable_usefix-1.21.1-1.0.0.jar`, SHA-256
+`fa0db54e36f9aa7693393092ea42d6f7c7c55bdbd6c8677a35d14a975034a121`, **8895 bytes**
+(prior `00a17675…`, 8642 B). Packed as `mods/aeroscapes_sable_usefix-1.0.0.jar`
+in `aeroscapes-server`, commit `fa1f051` pushed ff `2dc4c32..fa1f051`, `gh api`
+verified (jar only, LFS oid = new SHA).
+
+Re-verify evidence (new jar swapped into both harnesses):
+
+- **Server boot** (`/tmp/opencode/aero-boot/boot-usefix-harden.log`):
+  `[00:30:07] [Server thread/INFO] [minecraft/DedicatedServer]: Done (8.174s)!`;
+  ERROR count **7 = 7** vs `boot-sable207.log`; normalized ERROR diff
+  (timestamps + worker-thread id stripped) **identical**; stub clean
+  (`Sable Use Fix loaded: …`), 0 `Mixing client.GameRendererPickFixMixin` and
+  0 InvalidInjection on the dedicated server.
+- **Xvfb client** (`client-usefix-harden.log`; stale `game/.mixin.out` +
+  stale `debug.log` removed first, per §6 harness note):
+  `[27Dec2026 00:32:05.026] [main/DEBUG] [mixin/]: Mixing
+  client.GameRendererPickFixMixin from aeroscapes_sable_usefix.mixins.json into
+  net.minecraft.client.renderer.GameRenderer`; `Vanilla bootstrap took 8575
+  milliseconds`; `grep -ciE "InvalidInjection|Mixin apply for mod|
+  MixinApplyError|MixinTransformerError"` = **0** in both
+  `client-usefix-harden.log` and fresh `game/logs/debug.log` (exit 134 = known
+  Xvfb GLFW abort after mixin apply).
+- **Checker** (`check_mod_compat.py --root aeroscapes-server` after jar
+  placement in the pack repo, exit 0): SERVER `160/414/305 | 0 | 0 | 0`,
+  CLIENT `169/438/317 | 0 | 0 | 0` — 0 incompatibilities / missing / required
+  version violations (`CLIENT_OLD_SABLE_2_0_7` historical 1 unchanged);
+  pack Sable 2.0.7 ∈ `[2.0.7,2.1.0)`, NeoForge 21.1.268 ∈ `[21.1.228,)`,
+  MC 1.21.1 ∈ `[1.21.1]`.
