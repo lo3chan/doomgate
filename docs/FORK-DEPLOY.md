@@ -10,11 +10,11 @@ confirmed by a test boot on a world copy (§5).
 
 | | Clean-room (currently shipped) | Fork (candidate) |
 |---|---|---|
-| Path | `aeroscapes-server/mods/doomgate-1.21.1-1.0.0.jar` | `doomgate-sj/build/libs/doomgate-1.21.1-0.6.57-doomgate1.jar` |
-| Size | 316,518 bytes | 10,237,259 bytes |
+| Path | `aeroscapes-server/mods/doomgate-1.21.1-1.0.0.jar` | `doomgate-sj/build/libs/doomgate-1.21.1-1.0.0.jar` |
+| Size | 316,518 bytes | 10,237,254 bytes |
 | Entries / classes | 172 files / 99 `.class` | 3,479 files / 1,046 `.class` |
-| sha256 | `a919d4baea8991356cc0107cf2ac8e4824c5f47a34ffdff0989f623ae104cd69` | `ede41ee6a26350a462246bdc06a4c06e27ef6b6b0886243dfee8b99a55321fe9` |
-| `neoforge.mods.toml` | `modId="doomgate"`, `version="1.0.0"`, license MIT | `modId="doomgate"`, `version="0.6.57-doomgate1"`, license CC-BY-NC-SA-4.0 |
+| sha256 | `a919d4baea8991356cc0107cf2ac8e4824c5f47a34ffdff0989f623ae104cd69` | `d334ae200282a4e81fee01429256200b6243f6f46c7694843402610070d97019` |
+| `neoforge.mods.toml` | `modId="doomgate"`, `version="1.0.0"`, license MIT | `modId="doomgate"`, `version="1.0.0"`, license CC-BY-NC-SA-4.0 |
 | Required deps | neoforge `[21.1.248,)`, minecraft `[1.21.1,1.22)`; optional `immersive_portals_core`, `sgjourney` | neoforge + minecraft only (per fork README.md:68, CC:Tweaked/Stellar View optional) |
 
 Both jars declare modid `doomgate` (`DoomgateMod.java:14` in vanilla-stargate;
@@ -23,6 +23,13 @@ the same id, so **only one jar can be present** — there is no parallel-install
 option (§5c). Note also the license change if the fork ships: MIT (clean) vs
 CC-BY-NC-SA-4.0 (fork; fork README license section) — a policy input for the
 decision, independent of the technical inventory below.
+
+**Update 2026-12-27:** the swap happened (`edc9778` shipped the fork as
+pre-release `0.6.57-doomgate1`, sha256 `ede41ee6…21fe9`, now superseded);
+the pack now ships the fork's first independent release
+`doomgate-1.21.1-1.0.0.jar` (sha256 `d334ae20…7019`, above; pack `84ae18c`,
+`doomgate-sj` release commit `e64dfd2` / GitHub `v1.0.0`). The clean-room jar
+is no longer shipped; its column above is the historical comparison baseline.
 
 ## 1. Registry overlap (exact ids)
 
