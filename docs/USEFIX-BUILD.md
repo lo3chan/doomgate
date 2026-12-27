@@ -356,3 +356,69 @@ Re-verify evidence (new jar swapped into both harnesses):
   version violations (`CLIENT_OLD_SABLE_2_0_7` historical 1 unchanged);
   pack Sable 2.0.7 ∈ `[2.0.7,2.1.0)`, NeoForge 21.1.268 ∈ `[21.1.228,)`,
   MC 1.21.1 ∈ `[1.21.1]`.
+
+## Addendum — Foreign-hit guard replacing dead cancel check (USEFIX-FIX2, 2026-12-27, DeepSeek Flash)
+
+Applies `USEFIX-REVIEW2.md` §1: the `ci.isCancelled()` guard was dead code
+because Mixin allocates a fresh `CallbackInfo` per injector, so IP
+`MixinGameRenderer_B`'s HEAD `cancel()` on its own cancellable callback never
+reaches this non-cancellable RETURN callback. It is removed and replaced with
+foreign-hit detection in `GameRendererPickFixMixin.sableusefix$onPickReturn`
+(source project local commit `d05b201`, prior `8aba19a`; diff scope = mixin
+`.java` only).
+
+Guard logic before re-clip/substitution (inside the existing `try` /
+`catch (Throwable)`):
+
+- Current `mc.hitResult instanceof EntityHitResult` → return; never override
+  entity targeting.
+- Current `BlockHitResult`:
+  - `getContaining(level, pos) != null` → already a Sable plot hit (the
+    sub-level clip won) → return.
+  - `getType() == BLOCK` and main-level `level.getBlockState(pos).isAir()` →
+    return without substituting. (`BlockHitResult` carries no `BlockState` in
+    1.21.1; a BLOCK result claims a non-air block at `pos`, so air in the main
+    level at this non-plot position means the hit came from a foreign space —
+    e.g. IP's remote-dimension `hitResult` written during portal rendering —
+    and must be preserved.)
+  - `getType() == BLOCK` with non-air main-level state → genuine main hit →
+    existing `distanceSquaredWithSubLevels` nearer-hit comparison proceeds.
+  - `getType() == MISS` (including IP's portal-point
+    `BlockHitResult.miss`) → existing miss path proceeds (any in-range plot
+    hit beats a miss).
+- `orig == null` / MISS re-clip logic, try/catch fail-open catch,
+  `debugClip` gating and dependency ranges (`sable [2.0.7,2.1.0)`,
+  `minecraft [1.21.1]`, `neoforge [21.1.228,)`) are unchanged. The stale
+  catch comment now reads that fail-open leaves `hitResult` as-is (either
+  `orig` or the last validated plot `best`), since a throw after the single
+  write can leave that valid `best` in place.
+
+New jar: `aeroscapes_sable_usefix-1.21.1-1.0.0.jar`, SHA-256
+`71c8efc332b0913e3b7efdc5a254717b1b3ff93964e5047fe86dc3ab626ff809`, **8984
+bytes** (prior `fa0db54e…`, 8895 B). `javap -c` on the new class shows 0
+`isCancelled` references and the `getBlockState`/`isAir` foreign check. Packed
+as `mods/aeroscapes_sable_usefix-1.0.0.jar` in `aeroscapes-server`, commit
+`9aed278` pushed ff `fa1f051..9aed278`, `gh api` + `ls-remote` verified (jar
+only, LFS oid = new SHA).
+
+Re-verify evidence (new jar swapped into both harnesses):
+
+- **Server boot mirror** (`/tmp/opencode/aero-boot/boot-usefix-foreign.log`):
+  `[00:42:14] [Server thread/INFO] [minecraft/DedicatedServer]: Done (20.116s)!`;
+  ERROR count **7 = 7** vs `boot-sable207.log`; normalized ERROR diff
+  (timestamps + worker-thread id stripped) **identical**; stub clean
+  (`Sable Use Fix loaded: …`); 0 `GameRendererPickFixMixin` /
+  `InvalidInjection` on the dedicated server.
+- **Xvfb client** (`client-usefix-foreign.log`; stale `game/.mixin.out` +
+  `game/logs/debug.log` removed first): `game/logs/debug.log:20004`
+  `[27Dec2026 00:41:23.469] ... Mixing client.GameRendererPickFixMixin from
+  aeroscapes_sable_usefix.mixins.json into
+  net.minecraft.client.renderer.GameRenderer`; `Vanilla bootstrap took 11998
+  milliseconds`; `grep -ciE "InvalidInjection|Mixin apply for mod|MixinApplyError|MixinTransformerError"`
+  = **0** in both `client-usefix-foreign.log` and fresh `game/logs/debug.log`
+  (exit 134 = known post-apply Xvfb GLFW abort).
+- **Checker** (`check_mod_compat.py --root .` in `aeroscapes-server` after jar
+  placement, exit 0): SERVER `160 | 414 | 305 | 0 | 0 | 0`, CLIENT
+  `169 | 438 | 317 | 0 | 0 | 0`; 0 triggered incompatibilities / required
+  missing / required version violations (`CLIENT_OLD_SABLE_2_0_7` historical
+  1 unchanged).
