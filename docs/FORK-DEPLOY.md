@@ -169,23 +169,32 @@ A placed clean gate is 60 blocks — 51× `doomgate:gate_block` +
    naming an unregistered block id cannot be instantiated; expected load
    behaviour is missing-mapping error logging and loss of those cells (air),
    i.e. the gate **structure disappears**, it does not become an inert fork
-   gate, because no fork block shares the id. (This jar was not boot-tested
+   gate, because no fork block shares the id. Adjudicated mechanism
+   (`FORK-DEPLOY-REVIEW.md`, commit 109f62f): MC 1.21.1
+   `PalettedContainer.codecRW(..., Blocks.AIR.defaultBlockState())` +
+   `ExtraCodecs.orElsePartial` ⇒ unknown palette id = **AIR** plus a
+   `Recoverable errors when loading section` ERROR, **NOT stone** (telemetry
+   §6 P4's "replaced by default stone" is wrong). (This jar was not boot-tested
    for this inventory — §5 requires a copy-boot before any live swap.)
 2. **Block entities**: clean BE types `gate_block_entity` /
    `dhd_block_entity` likewise do not exist in the fork (26 fork types, §1).
    BE NBT (gate address/identity in `GateBlockEntity`, dialer link state in
-   `DoomDialerBlockEntity`) is never read; BEs vanish with their blocks.
+   `DoomDialerBlockEntity`) is never read; BE NBT is dropped with the air
+   cells and BEs vanish with their blocks (`FORK-DEPLOY-REVIEW.md`).
    There is no "blocks survive but inert" middle state to plan around.
 3. **SavedData**: clean network state lives in per-server SavedData id
    `"doomgate"` (`DoomgateSavedData.java:86,176` → world `data/doomgate.dat`:
    gate records, connections, cooldowns, known thresholds). The fork does
    not read that schema (its SavedData classes are `Universe`, `StargateNetwork`,
    `StargateNetworkSettings`, `TransporterNetwork`, `BlockEntityList`).
-   The file becomes an inert orphan — harmless, but all clean gate addresses
-   and the Known Thresholds directory are lost with it.
+   The file becomes an inert orphan — harmless (the fork uses `doomgate-*`
+   SavedData ids and never reads `doomgate.dat`; `FORK-DEPLOY-REVIEW.md`) —
+   but all clean gate addresses and the Known Thresholds directory are lost
+   with it.
 4. **Items in player/chest inventories**: clean block-items share the doomed
    block ids, so any `gate_block`/`chevron_block`/`dhd_block` stacks in
-   inventories are subject to the same missing-id fate on load.
+   inventories are **deleted on load** (`ItemStack.parse` →
+   `Optional.empty()` for the unregistered id; `FORK-DEPLOY-REVIEW.md`).
 
 Cost framing: one clean gate + dialer ≈ 207 items to build (README.md:42;
 recipes in jar). Swapping with gates placed = those structures and that
@@ -215,7 +224,7 @@ after placement it becomes a rebuild/removal project (§5).
 | | Clean-room | Fork |
 |---|---|---|
 | Type / file | `SERVER`, per-world `serverconfig/doomgate-server.toml` (`DoomgateMod.java:18`; `DoomgateConfig.java:8-11`) | `COMMON` `config/doomgate-common.toml` + `CLIENT` `doomgate-client.toml` (`StargateJourney.java:158-159`) — global, not per-world |
-| Keys | 5, one `[general]` section | ~174 keys, 14 sections (counted from config sources) |
+| Keys | 5, one `[general]` section | **189 COMMON keys, 14 sections** (recount: 189 `key =` lines in the generated `doomgate-sj/run/config/doomgate-common.toml`, 14 section headers — agrees with the reviewer's recount in `FORK-DEPLOY-REVIEW.md`, which found the earlier figure undercounted by 15) |
 | Pack template | `defaultconfigs/doomgate-server.toml` (copied to new worlds' serverconfig) | none in pack repo |
 
 Clean keys/defaults (`DoomgateConfig.java:35-55`): `connectionDurationSeconds=300`
@@ -263,7 +272,9 @@ Generation, Tech, Crystal, Genetic. Day-1 behaviour after a swap:
 
 Lang key counts (`assets/doomgate/lang/en_us.json`): clean **38 keys**
 (3 `block.*`, 0 `item.*`, 22 `gui.*`, 10 `advancement.*`, 1 `message.*`,
-1 `ghost.*`, 1 `itemGroup.*`) vs fork **814 keys** (54 `item.doomgate.*`,
+1 `ghost.*`, 1 `itemGroup.*`) vs fork **814 keys** — **852 combined; neither
+jar has 900+ keys** (reviewer recount, `FORK-DEPLOY-REVIEW.md`); fork
+breakdown (54 `item.doomgate.*`,
 70 `screen.*`, 197 `tooltip.*`, 150 `message.*`, 50 `point_of_origin.*`,
 35 `gui.*`, 22 `sounds.*`, 12 `symbols.*`, 6 `transporter.*`, 45 `info.*`,
 40 `advancements.*`, …; its 94 `block.*` keys include suffixed message keys
@@ -312,15 +323,141 @@ source counts are the registry numbers).
 
 ## 5. Recommendation matrix
 
-### (a) Swap now — only if the census is zero
+### (a) Swap now — only if the census is zero (concrete zero-check)
 
 Cheapest correct moment: **before any clean gate is placed or clean items are
-stored.** Precondition (user-side check, not done here): census the live
-world for `doomgate:gate_block` / `doomgate:chevron_block` /
-`doomgate:dhd_block` placements and inventory stacks (e.g. scan region files,
-check `data/doomgate.dat` gate records, ask players). Census = 0 ⇒ swap is
-safe: blocks/BEs/recipes have nothing to lose (§2), config regenerates (§3),
-players lose only clean addresses they may not have used yet.
+stored.** This census is operator-side on the live `/data` (not done for this
+inventory — no live world was inspected). **Do not use file existence as the
+test:** `data/doomgate.dat` is created on *any* clean-room boot, even with
+zero gates — `StartupReconciler.resetOnServerStart` constructs a
+`ConnectionManager` (`StartupReconciler.java:84`), whose constructor calls
+`DoomgateSavedData.get(server)` → `computeIfAbsent` (`ConnectionManager.java:56`;
+`DoomgateSavedData.java:170-177`). File present ≠ gates present. Run the
+steps below with the server stopped (or on a stopped copy) so files are stable;
+boot the **current clean-room jar once first** so each world's SavedData has
+materialised, then stop cleanly before parsing.
+
+**Step a — authoritative gate list (no clean-room debug command exists).**
+Correction to any assumption of an in-game list command: the clean-room jar
+registers **no** debug/list command — there is no `RegisterCommandsEvent`,
+`Commands.literal(...)` command registration, or `debugInfo` anywhere in
+`vanilla-stargate/src` or in the shipped clean jar (verified by grep). The
+authoritative registered-gate list is `DoomgateSavedData.gates()`
+(`DoomgateSavedData.java:295-298`; exposed as `ConnectionManager.allGates()`,
+`ConnectionManager.java:191-194`) — the same `Gates` list persisted in
+`doomgate.dat` that `StartupReconciler` iterates at every boot
+(`StartupReconciler.java:88`). Step b below reads exactly that list offline;
+it **must show 0 gates in every dimension**. (The fork's
+`/doomgate stargateNetwork getAllStargates` exists only in the fork —
+`CommandInit.java:78` — and lists fork gates, so it cannot census the
+clean-room world pre-swap. Do not substitute it.)
+
+**Step b — SavedData NBT check (the decisive count).** For **every** loaded
+world dir under `/data` — at minimum `aeroscapes_world` and
+`aeroscapes_skyworld`, plus any other `/data/<world>` save — parse
+`<world>/data/doomgate.dat` (gzip-compressed NBT; the file may exist empty
+with `Gates: []`) and count the `Gates` list. Concrete sketch (stdlib only;
+counts `Gates` and prints each record's `Dimension`/`Address`/`X/Y/Z`):
+
+```python
+import gzip, struct, sys
+def read_nbt(path):
+    raw = gzip.open(path, 'rb').read()
+    pos = 0
+    def u8():
+        nonlocal pos; v = raw[pos]; pos += 1; return v
+    def take(n):
+        nonlocal pos; v = raw[pos:pos+n]; pos += n; return v
+    def payload(t):
+        if t == 1: return struct.unpack('>b', take(1))[0]
+        if t == 2: return struct.unpack('>h', take(2))[0]
+        if t == 3: return struct.unpack('>i', take(4))[0]
+        if t == 4: return struct.unpack('>q', take(8))[0]
+        if t == 5: return struct.unpack('>f', take(4))[0]
+        if t == 6: return struct.unpack('>d', take(8))[0]
+        if t == 7:
+            n = struct.unpack('>i', take(4))[0]; return take(n)
+        if t == 8:
+            n = struct.unpack('>H', take(2))[0]; return take(n).decode('utf-8', 'replace')
+        if t == 9:
+            et = u8(); n = struct.unpack('>i', take(4))[0]
+            return [payload(et) for _ in range(n)]
+        if t == 10:
+            d = {}
+            while True:
+                ct = u8()
+                if ct == 0: break
+                n = struct.unpack('>H', take(2))[0]
+                name = take(n).decode('utf-8', 'replace')
+                d[name] = payload(ct)
+            return d
+        if t == 11:
+            n = struct.unpack('>i', take(4))[0]; return list(struct.unpack('>%di' % n, take(4*n)))
+        if t == 12:
+            n = struct.unpack('>i', take(4))[0]; return list(struct.unpack('>%dq' % n, take(8*n)))
+        raise ValueError(t)
+    assert u8() == 10
+    n = struct.unpack('>H', take(2))[0]; take(n)  # root name
+    return payload(10)
+for p in sys.argv[1:]:
+    root = read_nbt(p); data = root.get('data', root); gates = data.get('Gates', [])
+    print(p, 'Gates=', len(gates))
+    for g in gates: print('  GATE', g.get('Dimension'), g.get('Address'), g.get('X'), g.get('Y'), g.get('Z'))
+```
+
+Run it per world, e.g.
+`python3 census.py /data/aeroscapes_world/data/doomgate.dat /data/aeroscapes_skyworld/data/doomgate.dat`
+(missing file after the step-a boot = treat that world as not booted, boot it
+with the clean jar and re-check — never read a missing file as proof of zero).
+Required: `Gates= 0` for every world, hence 0 in every `Dimension` value too
+(records carry `Dimension` as `"ns:path"`, `DoomgateSavedData.java:514`).
+
+**Step c — placed-block scan fallback (honest limits).** Region files
+(`<world>/region/*.mca`, plus dimension subdirs) store chunk paletted
+containers compressed inside the region file, so a raw `strings`/`grep` over
+`.mca` bytes will **not** reliably surface `doomgate:gate_block` — palette
+ids are not plain text there. In-game `execute if block <x> <y> <z>
+doomgate:gate_block` samples only the coordinates you name; it is **not**
+exhaustive over a world. Steps a+b are authoritative for *registered* gates
+(a formed gate registers itself: `GateBlockEntity.java:236` →
+`ConnectionManager.registerGate`). Residual risk, stated plainly: ring blocks
+placed but never formed/registered would not appear in `Gates`. If there is
+any doubt (known player bases, builds the operator cannot account for),
+do a visual flyover of bases/build sites in both worlds — and, for a truly
+exhaustive offline check, decode every chunk section's palette with an
+MCA/NBT tool and test palette ids against the step-d id list. Do not claim
+zero from a raw `.mca` grep.
+
+**Step d — stored-item scan.** The 3 clean item ids (the block-items of §1) are
+exactly `doomgate:gate_block`, `doomgate:chevron_block`, `doomgate:dhd_block`.
+Player inventories **and ender chests** (`EnderItems`) both live in the
+gzip-NBT `<world>/playerdata/*.dat`; grep the decompressed bytes for those id
+strings, per world, server stopped:
+
+```sh
+for w in aeroscapes_world aeroscapes_skyworld; do
+  for f in /data/$w/playerdata/*.dat; do
+    zcat "$f" | strings | grep -E 'doomgate:(gate_block|chevron_block|dhd_block)' \
+      && echo "HIT $f"
+  done
+done
+```
+
+No output = zero stored stacks found. **Any hit = NOT zero**: those stacks
+would be deleted on swap (`ItemStack.parse` → `Optional.empty()`, §2.4) —
+they would not survive as inert items. (Container/BE item stacks inside
+chunk data are not covered by this playerdata scan; see step c's limits.)
+
+**Step e — decision rule.** Swap is licensed **iff ALL of**: (a/b) `Gates= 0`
+in every world's `doomgate.dat` (hence 0 gates in every dimension), **and**
+(d) zero hits across all `playerdata/*.dat`, **and** (c) no contrary evidence
+from flyover if any doubt remains. Census = 0 ⇒ swap is safe: blocks/BEs/
+recipes have nothing to lose (§2), config regenerates (§3), players lose only
+clean addresses they may not have used yet. **Any** nonzero count or hit ⇒
+keep the clean-room jar in the live world (option b below), or remove/catalogue
+the clean gates manually first (migration steps a′ below). A false zero here
+destroyes placed gates and inventory stacks irreversibly (§2) — when in
+doubt, treat the census as nonzero.
 
 ### (b) Keep clean-room in the live world; fork for a fresh world
 
@@ -361,6 +498,6 @@ aliases, configs, lang all `doomgate`-keyed), not a deployment option.
    table) and rebuild gates as classic multiblocks at chosen sites.
 7. **Rollback**: restore backup + clean jar if the census/boot surprises.
 
-**Recommendation head: swap-now-if-and-only-if the live-world census shows
-zero placed clean gates and zero stored clean items; otherwise (b) — keep
-clean-room live, fork in a fresh world."**
+**Recommendation head: swap-now-if-and-only-if the live-world census
+(§5a steps a–e) shows zero placed clean gates and zero stored clean items;
+otherwise (b) — keep clean-room live, fork in a fresh world."**
