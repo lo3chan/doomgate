@@ -326,10 +326,11 @@ local commit `8aba19a` (prior `5f80781`); diff scope = mixin `.java` +
    `sable [2.0.7,2.1.0)`, `neoforge [21.1.228,)`, `minecraft [1.21.1]` (exact).
    Replaces the looser `[2.0.0,)` / `[21.1.0,)` / `[1.21.1,)`.
 
-- **aero_cam_sync limitation (no code change):** the eye-ray ignores
-  `aero_cam_sync`'s `PickScope` tilt — when camera tilt is active the fix's ray
-  can differ from Sable's tilted ray; vanilla pick semantics are retained and
-  the divergence is a known limitation, not fixed here.
+- **aero_cam_sync limitation (closed by the later camera-origin addendum
+  below):** the eye-ray historically ignored `aero_cam_sync`'s `PickScope` tilt.
+  The re-clip ray now derives origin/direction from `Minecraft.gameRenderer`
+  `getMainCamera()` (see addendum "Camera-derived re-clip ray"); tilted behavior
+  still requires in-game confirmation.
 
 New jar: `aeroscapes_sable_usefix-1.21.1-1.0.0.jar`, SHA-256
 `fa0db54e36f9aa7693393092ea42d6f7c7c55bdbd6c8677a35d14a975034a121`, **8895 bytes**
@@ -426,3 +427,71 @@ Re-verify evidence (new jar swapped into both harnesses):
   `169 | 438 | 317 | 0 | 0 | 0`; 0 triggered incompatibilities / required
   missing / required version violations (`CLIENT_OLD_SABLE_2_0_7` historical
   1 unchanged).
+
+## Addendum — Camera-derived re-clip ray (USEFIX-CAM, 2026-12-27, Hy4.1)
+
+Closes the `aero_cam_sync.PickScope` tilt limitation noted in the hardening
+addendum. Source project local commit `5cb7317` (prior `d05b201`); diff scope =
+`GameRendererPickFixMixin.java` only (one import + origin/direction lines).
+Everything else is untouched: foreign-hit guard, nearer-distance check,
+`catch (Throwable)` fail-open + `debugClip`, priority 1500, dep ranges.
+
+- **Before** (`GameRendererPickFixMixin.java:82-84`):
+  `eye = Sable.HELPER.getEyePositionInterpolated(cam, partialTick);`
+  `look = cam.getViewVector(partialTick);`
+  `end = eye.add(look.scale(blockRange));`
+- **After**:
+  `Camera mainCamera = mc.gameRenderer.getMainCamera();`
+  `eye = mainCamera.getPosition();`
+  `forward = new org.joml.Vector3f(0.0F, 0.0F, -1.0F).rotate(mainCamera.rotation());`
+  `look = new Vec3(forward.x(), forward.y(), forward.z());`
+  `end = eye.add(look.scale(blockRange));`
+
+Vanilla evidence (`javap -c`, NeoForge 21.1.268 client jar
+`/tmp/opencode/aero-client-verify/mc/libraries/net/neoforged/neoforge/21.1.268/neoforge-21.1.268-client.jar`,
+matching `vanilla-stargate/build/moddev/artifacts/neoforge-21.1.248-merged.jar`
+and sources `GameRenderer.java:798-834`): `GameRenderer.renderLevel(DeltaTracker)`
+gets `DeltaTracker.getGameTimeDeltaPartialTick(true)` and calls `pick(F)V`
+(first act), then `Camera.setup(BlockGetter, Entity, boolean, boolean, float)`
+with that same partialTick; `Camera.setup` stores `partialTickTime`, posts
+`ViewportEvent.ComputeCameraAngles` using `Entity.getViewYRot(partialTick)` /
+`getViewXRot(partialTick)`, calls `setRotation(yaw, pitch, roll)` (which does
+`FORWARDS.rotate(rotation, forwards)` with `FORWARDS = (0,0,-1)`), and calls
+`setPosition(Mth.lerp(partialTick, xo, x), …, eyeHeightOld..eyeHeight)` for
+`Camera.getPosition()`. Private `GameRenderer.pick(Entity,DDF)` derives
+`Entity.getEyePosition(partialTick)` + `Entity.getViewVector(partialTick)` ×
+`Math.max(blockInteractionRange, entityInteractionRange)`; our re-clip keeps
+`blockInteractionRange` and the injected `partialTick` frame's interpolated
+main camera, and rotating `(0,0,-1)` by `mainCamera.rotation()` also captures
+`aero_cam_sync.CameraController.applyCameraRotation` (which mutates
+`camera.rotation()` after `Camera.setup` without refreshing `forwards`).
+
+**Static-verification honesty:** these checks prove build, mixin apply, and
+clean boot only; tilted-camera in-game targeting under `aero_cam_sync` still
+needs manual confirmation (USEFIX-BUILD §5.3).
+
+New jar: `aeroscapes_sable_usefix-1.21.1-1.0.0.jar`, SHA-256
+`f1b6abd4243a0d3e16d2a0afc01f4036fb886097798642837c754b788436baef`,
+**9233 bytes** (prior `71c8efc3…`, 8984 B). Packed as
+`mods/aeroscapes_sable_usefix-1.0.0.jar` in `aeroscapes-server`, commit
+`9f620e7` pushed ff `0142f57..9f620e7` (descendant of `edc9778` incl. parallel
+config/doomgate commits; jar file only), `gh api` verified (LFS oid = new SHA).
+
+Re-verify evidence (new jar in both harnesses and the pack):
+
+- **Server boot mirror** (`/tmp/opencode/aero-boot/boot-usefix-foreign.log`,
+  overwritten by this run): `Done (8.482s)!`; `/ERROR\]` **7 = 7** vs
+  `boot-sable207.log`, normalized ERROR diff (ANSI, timestamps,
+  `Worker-Main-N`) identical; `Sable Use Fix loaded: …` present, 0
+  `GameRendererPickFixMixin` / `InvalidInjection` on the dedicated server.
+- **Xvfb client** (`client-usefix-foreign.log` + fresh `game/logs/debug.log`;
+  stale `.mixin.out` and `debug.log` removed first): `debug.log:20010`
+  `Mixing client.GameRendererPickFixMixin from aeroscapes_sable_usefix.mixins.json
+  into net.minecraft.client.renderer.GameRenderer`; `Vanilla bootstrap took 12255
+  milliseconds`; `grep -ciE "InvalidInjection|Mixin apply for mod|
+  MixinApplyError|MixinTransformerError"` = **0** in both logs (exit 134 =
+  known post-apply Xvfb GLFW abort).
+- **Checker** (`check_mod_compat.py --root .` in `aeroscapes-server` after jar
+  placement, exit 0): SERVER `160 | 414 | 305 | 0 | 0 | 0`, CLIENT
+  `169 | 438 | 317 | 0 | 0 | 0`; 0 incompatibilities / missing / required
+  version violations (`CLIENT_OLD_SABLE_2_0_7` historical 1 unchanged).
