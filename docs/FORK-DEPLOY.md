@@ -26,10 +26,19 @@ decision, independent of the technical inventory below.
 
 **Update 2026-12-27:** the swap happened (`edc9778` shipped the fork as
 pre-release `0.6.57-doomgate1`, sha256 `ede41ee6…21fe9`, now superseded);
-the pack now ships the fork's first independent release
+the pack then shipped the fork's first independent release
 `doomgate-1.21.1-1.0.0.jar` (sha256 `d334ae20…7019`, above; pack `84ae18c`,
 `doomgate-sj` release commit `e64dfd2` / GitHub `v1.0.0`). The clean-room jar
 is no longer shipped; its column above is the historical comparison baseline.
+
+**Update 2026-12-27 (1.0.1, current):** the pack now ships
+`doomgate-1.21.1-1.0.1.jar` (sha256 `b21f666959621c885e8d99a2fb45a08cf20fdd0ac763bde8f00b8f3554b83f6e`,
+10,237,367 bytes; pack `d42a1f7`, `doomgate-sj` release commit `f59aaec` /
+GitHub `v1.0.1`). This is a display-name-only update to Doom-lore variant
+names (Classic -> Doom Prime, Milky Way -> Latverian, Pegasus -> Battleworld,
+Tollan -> Kronan, Universe -> God-Emperor; IDs/keys unchanged; see
+`DOOMNAMES.md`). 1.0.0 (`d334ae20…7019`, pack `84ae18c`, `e64dfd2`, `v1.0.0`)
+is superseded.
 
 ## 1. Registry overlap (exact ids)
 
@@ -205,7 +214,7 @@ A placed clean gate is 60 blocks — 51× `doomgate:gate_block` +
 
 Cost framing: one clean gate + dialer ≈ 207 items to build (README.md:42;
 recipes in jar). Swapping with gates placed = those structures and that
-investment are gone; rebuilding means building **fork** gates (classic:
+investment are gone; rebuilding means building **fork** gates (Doom Prime:
 24-block multiblock assembled by right-clicking the base, fork README
 "Buildable Doomgates") at the same sites by hand — no automated conversion
 exists in either jar.
@@ -290,10 +299,10 @@ source counts are the registry numbers).
 
 **Fork adds (none exists in clean):**
 
-- 6 gate variants (Universe, Milky Way, Pegasus, Classic, Tollan, Andromeda
-  stargate blocks) and 5 matching DHD blocks; classic gate is the buildable
-  24-block ring (14 ring + 9 chevron + 1 base, right-click base to assemble;
-  fork README).
+- 6 gate variants (God-Emperor, Latverian, Battleworld, Doom Prime, Kronan,
+  Andromeda stargate blocks) and 5 matching DHD blocks; the Doom Prime gate is
+  the buildable 24-block ring (14 ring + 9 chevron + 1 base, right-click base
+  to assemble; fork README).
 - 39-symbol DHD dialing screen (6 symbols + Point of Origin); fixed
   Overworld/Nether/End addresses by default; 8-chevron intergalactic and
   9-chevron direct addresses exist (fork README dialer table).
@@ -502,7 +511,7 @@ aliases, configs, lang all `doomgate`-keyed), not a deployment option.
    quick-test list), and that no `sgjourney` jar crept in alongside.
 6. **Announce the address reset**: clean FNV addresses do not carry over;
    publish the fork's fixed Overworld/Nether/End sequences (fork README
-   table) and rebuild gates as classic multiblocks at chosen sites.
+   table) and rebuild gates as Doom Prime multiblocks at chosen sites.
 7. **Rollback**: restore backup + clean jar if the census/boot surprises.
 
 **Recommendation head: swap-now-if-and-only-if the live-world census
