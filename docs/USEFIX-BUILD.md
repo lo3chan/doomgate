@@ -304,12 +304,16 @@ Applies the three reservations from `USEFIX-REVIEW.md` (256b192). Source project
 local commit `8aba19a` (prior `5f80781`); diff scope = mixin `.java` +
 `neoforge.mods.toml` only.
 
-1. **IP cancel respect** (`GameRendererPickFixMixin.sableusefix$onPickReturn`,
-   first statement): `if (ci.isCancelled()) return;` — `pick(F)V` is void, so the
-   handler's existing `CallbackInfo ci` parameter (not `CallbackInfoReturnable`)
-   carries the cancellation flag; IP `MixinGameRenderer_B` `@Inject(HEAD,
-   cancellable=true)` picks are never overridden (RETURN still fires on
-   HEAD-cancelled picks, previously with a stale `mc.hitResult`).
+1. **Foreign-hit guard** (`GameRendererPickFixMixin.sableusefix$onPickReturn`):
+   the old `ci.isCancelled()` check was dead (Mixin allocates a fresh
+   `CallbackInfo` per injector, so IP HEAD `cancel()` never reaches this RETURN
+   callback) and was removed in `d05b201`; the current guard returns on
+   `EntityHitResult`, plot-containing `getContaining(level, pos) != null`, or
+   `Type.BLOCK` + main-level `isAir()` (foreign hit), while genuine main
+   `Type.BLOCK` proceeds to the nearer-check and `Type.MISS` to the miss path.
+   **Residual (USEFIX-REVIEW3.md):** IP HEAD-cancel is unobservable from RETURN,
+   and an IP remote `Type.BLOCK` hit at a pos coincidentally main-solid can
+   bypass the guard (narrow, fail-open targeting limitation; no crash).
 2. **Fail-safe catch:** the whole re-clip + substitution body is wrapped in
    `try { … } catch (Throwable t) { … }`; on exception, if system property
    `aeroscapes_sable_usefix.debugClip` is true the stack trace goes to
